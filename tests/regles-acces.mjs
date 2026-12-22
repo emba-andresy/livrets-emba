@@ -69,6 +69,13 @@ r=await as(U.e612,`update eleves set prenom='X' where id='${nid}'`); check('édu
 r=await as(U.e36,`update eleves set actif=false where id='${nid}'`); check('éduc ne retire pas un élève', r.n===0, r);
 r=await as(U.dir,`update eleves set actif=false where id='${nid}'`); check('direction retire un élève', r.n===1, r);
 r=await as(U.dir,`update eleves set actif=true, ambiance='6-12' where id='${nid}'`); check('direction réintègre et change d’ambiance', r.n===1, r);
+await db.exec(`insert into activite_lignes values ('M1','C2-FR-LEC-1')`);
+r=await as(U.e36,`delete from activite_lignes where activite_id='M1'`); check('éduc ne peut pas détacher une activité', r.n===0, r);
+r=await as(U.e36,`update activites set archivee=true where id='M1'`); check('éduc ne peut pas archiver une activité', r.n===0, r);
+r=await as(U.dir,`delete from activite_lignes where activite_id='M1'`); check('direction détache une activité', r.n===1, r);
+r=await as(U.dir,`insert into activites (id,cycle,domaine,rubrique,ordre,nom) values ('N1','C1','d','r',2,'nouvelle')`); check('direction ajoute une activité', !r.err, r);
+r=await as(U.dir,`update activites set archivee=true where id='M1'`); check('direction archive une activité', r.n===1, r);
+r=await as(U.dir,`select statut from statuts where activite_id='M1'`); check('acquis conservés après archivage', r.rows?.length===1, r);
 r=await as(U.e36,`insert into lignes values ('X','C1','d','d','l',false,9) on conflict (code) do update set libelle=excluded.libelle`); check('éduc ne peut pas charger les référentiels', !!r.err, r);
 r=await as(U.dir,`insert into lignes values ('X','C1','d','d','l',false,9) on conflict (code) do update set libelle=excluded.libelle`); check('direction charge les référentiels', !r.err, r);
 r=await as(U.dir,`update profils set actif=true, nom='Nouvelle', ambiance='3-6' where id='${U.inconnu}'`); check('direction active un compte', r.n===1, r);

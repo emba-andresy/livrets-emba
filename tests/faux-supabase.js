@@ -12,6 +12,7 @@
  Q.prototype.insert=function(rows){this.op="insert";this.rows=[].concat(rows);return this;};
  Q.prototype.upsert=function(rows,o){this.op="upsert";this.rows=[].concat(rows);this.keys=o.onConflict.split(",");return this;};
  Q.prototype.update=function(p){this.op="update";this.patch=p;return this;};
+ Q.prototype.delete=function(){this.op="delete";return this;};
  Q.prototype.then=function(res,rej){return Promise.resolve().then(()=>{
   const tab=T[this.t]; window.__calls.push(this.op+" "+this.t);
   if(window.__fail&&window.__fail(this)) return {data:null,error:{message:"panne simulée"}};
@@ -20,8 +21,9 @@
    if(this.r) d=d.slice(this.r[0],this.r[1]+1);
    return {data:this.single?(d[0]||null):JSON.parse(JSON.stringify(d)),error:null};}
   if(this.op==="insert"){const out=this.rows.map(r=>{const x=Object.assign({},r);if(!("id" in x)&&["eleves","annees","semestres","bulletins"].includes(this.t))x.id=uid();
-    if(this.t==="bulletins"){x.etat=x.etat||"brouillon";} if(this.t==="eleves")x.actif=true; if(this.t==="semestres")x.cloture=false; tab.push(x);return x;});return {data:JSON.parse(JSON.stringify(out)),error:null};}
+    if(this.t==="bulletins"){x.etat=x.etat||"brouillon";} if(this.t==="eleves")x.actif=true; if(this.t==="activites"&&!("archivee" in x))x.archivee=false; if(this.t==="semestres")x.cloture=false; tab.push(x);return x;});return {data:JSON.parse(JSON.stringify(out)),error:null};}
   if(this.op==="upsert"){for(const r of this.rows){const i=tab.findIndex(x=>this.keys.every(k=>x[k]===r[k]));if(i>=0)Object.assign(tab[i],r);else tab.push(Object.assign({},r));}return {data:null,error:null};}
+  if(this.op==="delete"){const keep=tab.filter(r=>!this.f.every(f=>f(r)));tab.length=0;tab.push(...keep);return {data:null,error:null};}
   if(this.op==="update"){tab.filter(r=>this.f.every(f=>f(r))).forEach(r=>Object.assign(r,this.patch));return {data:null,error:null};}
  }).then(res,rej);};
  window.supabase={createClient:()=>({from:t=>new Q(t),auth:{

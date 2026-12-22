@@ -26,8 +26,8 @@ let YEAR=null, SEMS=[], SEMROW=null, SEM=1;
 let PUPILS=[], RETIRES=[]; // {id,n,prenom,nom,lv,amb}
 let DATA={grid:{C1:[],C2:[],C3:[]},acts:[]}, byCycle={}, byCode={};
 let store={status:{},bull:{},seuils:{},hist:{}};
-let PROFILS=[];
-const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:"",edit:null,confirmRetire:false};
+let PROFILS=[], ALLACTS=[], MAXORDRE=0;
+const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:"",edit:null,confirmRetire:false,ptab:"annee",acy:"C2",asub:null,aedit:null};
 const isDir=()=>me&&me.role==="direction";
 
 /* ---------- outils ---------- */
@@ -132,10 +132,11 @@ function buildRef(lignes,acts,liens){
  DATA={grid:{C1:[],C2:[],C3:[]},acts:[]}; byCode={};
  for(const cy of ["C1","C2","C3"]) byCycle[cy]={all:[],subs:{}};
  for(const l of lignes) DATA.grid[l.cycle].push({c:l.code,disc:l.discipline,dom:l.domaine,el:l.libelle,auto:l.auto});
- const byId={};
- for(const a of acts){ if(a.archivee) continue; const x={id:a.id,cy:a.cycle,d:a.domaine,sub:a.rubrique,n:a.nom,t:a.type}; byId[a.id]=x; DATA.acts.push(x);
+ const byId={}; ALLACTS=[]; MAXORDRE=0;
+ for(const a of acts){ const x={id:a.id,cy:a.cycle,d:a.domaine,sub:a.rubrique,n:a.nom,t:a.type,arch:!!a.archivee,codes:[]}; byId[a.id]=x; ALLACTS.push(x); if(a.ordre>MAXORDRE) MAXORDRE=a.ordre;
+  if(x.arch) continue; DATA.acts.push(x);
   const C=byCycle[x.cy]; C.all.push(x); (C.subs[x.d+"|"+x.sub]||(C.subs[x.d+"|"+x.sub]=[])).push(x);}
- for(const k of liens){const a=byId[k.activite_id]; if(a) (byCode[k.ligne_code]||(byCode[k.ligne_code]=[])).push(a);}
+ for(const k of liens){const a=byId[k.activite_id]; if(!a) continue; a.codes.push(k.ligne_code); if(!a.arch) (byCode[k.ligne_code]||(byCode[k.ligne_code]=[])).push(a);}
 }
 async function loadPupils(years,allSems){
  const [eleves,insc,bulls,pos,apps,stats]=await Promise.all([
@@ -334,27 +335,32 @@ function vRelecture(){
 function vParam(){
  let h=`<div><h1>Paramétrage</h1><p class="mute" style="margin:4px 0 0">Réservé à la direction</p></div>`;
  if(ui.note) h+=`<p class="msg" role="status">${esc(ui.note)}</p>`;
- /* année et semestres */
  if(!YEAR||!SEMROW){
   h+=`<section class="card pad"><h2>Année scolaire</h2><p>Aucune année scolaire en cours. Créez-la pour commencer : elle contiendra deux semestres, dont les dates se règlent ensuite ici.</p>
   <form id="fannee" class="grid2"><div class="field"><label for="al">Libellé</label><input type="text" id="al" value="2026-2027" required pattern="[0-9]{4}-[0-9]{4}"></div><button class="btn pri" type="submit">Créer l’année</button></form></section>`;
   return h;
  }
- h+=`<section class="card pad"><h2>Année ${esc(YEAR.libelle)} · semestres</h2><div class="wrap" style="margin-top:8px"><table style="min-width:620px"><thead><tr><th scope="col">Semestre</th><th scope="col">Début</th><th scope="col">Fin</th><th scope="col">Remise aux parents</th><th scope="col">État</th></tr></thead><tbody>${
-  SEMS.map(s=>`<tr><th scope="row">S${s.numero}</th>${["debut","fin","remise"].map(f=>`<td><input type="date" data-sem="${s.id}" data-f="${f}" value="${esc(s[f]||"")}" aria-label="${f} du semestre ${s.numero}"></td>`).join("")}<td>${s.cloture?"Clôturé":s.id===SEMROW.id?"En cours":"À venir"}</td></tr>`).join("")}</tbody></table></div>
-  ${SEM===1&&!SEMROW.cloture?(ui.confirmClose?`<p class="msg" style="margin-top:10px">Clôturer le semestre 1 fait passer toute l’appli au semestre 2 : de nouveaux bulletins en brouillon sont créés, ceux du semestre 1 restent consultables dans le livret. <button class="btn sm pri" data-closesem="yes">Confirmer la clôture</button> <button class="btn sm" data-closesem="no">Annuler</button></p>`:`<div class="row" style="margin-top:10px"><button class="btn" data-closesem="ask">Clôturer le semestre 1</button></div>`):""}</section>`;
- /* référentiels */
  const nl=DATA.grid.C1.length+DATA.grid.C2.length+DATA.grid.C3.length;
- h+=`<section class="card pad"><h2>Grilles et activités Montessori</h2><p style="margin:6px 0">${nl?`${nl} lignes de bulletin et ${DATA.acts.length} activités sont chargées.`:"Rien n’est encore chargé."} Le chargement reprend le classeur de référence (175 lignes, 1 546 activités et leurs rattachements) ; le relancer met à jour sans effacer les saisies.</p>
- <div class="row"><button class="btn ${nl?"":"pri"}" data-import="1" ${ui.busy?"disabled":""}>${nl?"Recharger les référentiels":"Charger les référentiels"}</button><span class="mute small" role="status">${esc(ui.busy)}</span></div></section>`;
- /* utilisateurs */
- h+=`<section class="card pad"><h2>Utilisateurs</h2><p class="mute small" style="margin:4px 0 8px">Un compte créé dans Supabase apparaît ici désactivé : donnez-lui un nom, un rôle et une ambiance, puis activez-le. Un départ se traite en désactivant le compte.</p><div class="wrap"><table style="min-width:680px"><thead><tr><th scope="col">Nom affiché</th><th scope="col">Rôle</th><th scope="col">Ambiance</th><th scope="col">Actif</th></tr></thead><tbody>${
-  PROFILS.map(u=>{const self=u.id===me.id;return `<tr><td><input type="text" data-user="${u.id}" data-f="nom" value="${esc(u.nom)}" maxlength="80" aria-label="Nom affiché"></td>
-  <td><select class="in" data-user="${u.id}" data-f="role" ${self?"disabled":""} aria-label="Rôle"><option value="educateur" ${u.role==="educateur"?"selected":""}>Éducateur</option><option value="direction" ${u.role==="direction"?"selected":""}>Direction</option></select></td>
-  <td><select class="in" data-user="${u.id}" data-f="ambiance" aria-label="Ambiance"><option ${u.ambiance==="6-12"?"selected":""}>6-12</option><option ${u.ambiance==="3-6"?"selected":""}>3-6</option></select></td>
-  <td><input type="checkbox" data-user="${u.id}" data-f="actif" ${u.actif?"checked":""} ${self?"disabled":""} aria-label="Compte actif" style="width:22px;height:22px">${self?` <span class="mute small">vous</span>`:""}</td></tr>`;}).join("")}</tbody></table></div></section>`;
- /* seuils */
- if(nl){
+ const T=[["annee","Année et semestres"],["users","Utilisateurs"]]; if(nl) T.push(["acts","Activités Montessori"],["seuils","Seuils"]);
+ if(!T.some(t=>t[0]===ui.ptab)) ui.ptab="annee";
+ h+=`<div class="tabs">${T.map(([k,l])=>`<button data-ptab="${k}" aria-pressed="${ui.ptab===k}">${l}</button>`).join("")}</div>`;
+ if(ui.ptab==="annee"){
+  h+=`<section class="card pad"><h2>Année ${esc(YEAR.libelle)} · semestres</h2><div class="wrap" style="margin-top:8px"><table style="min-width:620px"><thead><tr><th scope="col">Semestre</th><th scope="col">Début</th><th scope="col">Fin</th><th scope="col">Remise aux parents</th><th scope="col">État</th></tr></thead><tbody>${
+   SEMS.map(s=>`<tr><th scope="row">S${s.numero}</th>${["debut","fin","remise"].map(f=>`<td><input type="date" data-sem="${s.id}" data-f="${f}" value="${esc(s[f]||"")}" aria-label="${f} du semestre ${s.numero}"></td>`).join("")}<td>${s.cloture?"Clôturé":s.id===SEMROW.id?"En cours":"À venir"}</td></tr>`).join("")}</tbody></table></div>
+   ${SEM===1&&!SEMROW.cloture?(ui.confirmClose?`<p class="msg" style="margin-top:10px">Clôturer le semestre 1 fait passer toute l’appli au semestre 2 : de nouveaux bulletins en brouillon sont créés, ceux du semestre 1 restent consultables dans le livret. <button class="btn sm pri" data-closesem="yes">Confirmer la clôture</button> <button class="btn sm" data-closesem="no">Annuler</button></p>`:`<div class="row" style="margin-top:10px"><button class="btn" data-closesem="ask">Clôturer le semestre 1</button></div>`):""}</section>`;
+  h+=`<section class="card pad"><h2>Grilles et activités de référence</h2>`+(nl?`<p style="margin:6px 0 0">${nl} lignes de bulletin et ${DATA.acts.length} activités sont chargées. Les activités se gèrent désormais dans l’onglet « Activités Montessori ».</p>`
+   :`<p style="margin:6px 0">Rien n’est encore chargé. Le chargement reprend le classeur de référence : 175 lignes de bulletin, 1 546 activités et leurs rattachements.</p>
+   <div class="row"><button class="btn pri" data-import="1" ${ui.busy?"disabled":""}>Charger les référentiels</button><span class="mute small" role="status">${esc(ui.busy)}</span></div>`)+`</section>`;
+ }
+ if(ui.ptab==="users"){
+  h+=`<section class="card pad"><h2>Utilisateurs</h2><p class="mute small" style="margin:4px 0 8px">Un compte créé dans Supabase apparaît ici désactivé : donnez-lui un nom, un rôle et une ambiance, puis activez-le. Un départ se traite en désactivant le compte.</p><div class="wrap"><table style="min-width:680px"><thead><tr><th scope="col">Nom affiché</th><th scope="col">Rôle</th><th scope="col">Ambiance</th><th scope="col">Actif</th></tr></thead><tbody>${
+   PROFILS.map(u=>{const self=u.id===me.id;return `<tr><td><input type="text" data-user="${u.id}" data-f="nom" value="${esc(u.nom)}" maxlength="80" aria-label="Nom affiché"></td>
+   <td><select class="in" data-user="${u.id}" data-f="role" ${self?"disabled":""} aria-label="Rôle"><option value="educateur" ${u.role==="educateur"?"selected":""}>Éducateur</option><option value="direction" ${u.role==="direction"?"selected":""}>Direction</option></select></td>
+   <td><select class="in" data-user="${u.id}" data-f="ambiance" aria-label="Ambiance"><option ${u.ambiance==="6-12"?"selected":""}>6-12</option><option ${u.ambiance==="3-6"?"selected":""}>3-6</option></select></td>
+   <td><input type="checkbox" data-user="${u.id}" data-f="actif" ${u.actif?"checked":""} ${self?"disabled":""} aria-label="Compte actif" style="width:22px;height:22px">${self?` <span class="mute small">vous</span>`:""}</td></tr>`;}).join("")}</tbody></table></div></section>`;
+ }
+ if(ui.ptab==="acts"&&nl) h+=vActsParam();
+ if(ui.ptab==="seuils"&&nl){
   const tb=lvls=>`<div class="wrap"><table style="min-width:620px"><thead><tr><th scope="col">Niveau</th><th scope="col">Semestre</th><th scope="col">Partiellement atteints dès</th><th scope="col">Atteints dès</th><th scope="col">Dépassés dès</th></tr></thead><tbody>${
    lvls.map(lv=>[1,2].map(s=>`<tr><th scope="row">${lv}</th><td>S${s}${s===SEM?" · en cours":""}</td>${[0,1,2].map(i=>`<td><input type="number" min="0" max="100" data-seuil="${lv}-${s}" data-i="${i}" value="${seuil(lv,s)[i]}" aria-label="Seuil en pourcentage"> %</td>`).join("")}</tr>`).join("")).join("")}</tbody></table></div>`;
   h+=`<section class="card pad"><h2>Seuils de proposition</h2><p style="margin:6px 0 0">Pour chaque ligne, l’appli calcule la part d’activités acquises depuis la rentrée parmi celles du cycle, puis la compare aux seuils du niveau et du semestre de l’élève. Une modification s’applique tout de suite aux bulletins en brouillon ; les bulletins en relecture ou validés ne changent pas.</p></section>
@@ -362,6 +368,36 @@ function vParam(){
   <section class="card pad"><h2 style="margin-bottom:10px">Cycle 2</h2>${tb(LEVELS.C2)}</section>
   <section class="card pad"><h2 style="margin-bottom:10px">Cycle 3</h2>${tb(LEVELS.C3)}</section>`;
  }
+ return h;
+}
+const TYPES={A:"Activité",E:"Entraînement",P:"Palier ★"};
+function lineLabel(c){for(const cy of ["C1","C2","C3"]){const l=DATA.grid[cy].find(x=>x.c===c); if(l) return l.disc+" › "+l.el;} return c;}
+function vActsParam(){
+ const cy=ui.acy, list=ALLACTS.filter(a=>a.cy===cy), subs=[];
+ for(const a of list){const k=a.d+"|"+a.sub; if(!subs.includes(k)) subs.push(k);}
+ if(!ui.asub||!subs.includes(ui.asub)) ui.asub=subs[0]||null;
+ const rows=list.filter(a=>a.d+"|"+a.sub===ui.asub);
+ let h=`<section class="card pad"><h2>Activités Montessori</h2><p class="mute small" style="margin:4px 0 10px">Une activité se rattache à une, deux ou trois lignes du bulletin. Un changement s’applique tout de suite aux bulletins en brouillon ; les bulletins en relecture ou validés ne changent pas. Une activité ne se supprime pas : elle s’archive, et les acquis déjà saisis sont conservés.</p>
+ <div class="grid2"><div class="field"><label for="acy">Cycle</label><select id="acy" class="in" data-acy="1">${["C1","C2","C3"].map(c=>`<option value="${c}" ${c===cy?"selected":""}>${CYNAME[c]}</option>`).join("")}</select></div>
+ <div class="field"><label for="asub">Rubrique</label><select id="asub" class="in" data-asub="1">${subs.map(k=>`<option value="${esc(k)}" ${k===ui.asub?"selected":""}>${esc(k.replace("|"," › "))}</option>`).join("")}</select></div>
+ <button class="btn" data-aedit="new">Ajouter une activité</button></div></section>`;
+ if(ui.aedit){
+  const isNew=ui.aedit==="new", a=isNew?{id:"",n:"",t:"A",d:(ui.asub||"|").split("|")[0],sub:(ui.asub||"|").split("|")[1],codes:[],arch:false}:ALLACTS.find(x=>x.id===ui.aedit);
+  if(a){
+   const opts=sel=>`<option value="">Aucune</option>`+DATA.grid[cy].map(l=>`<option value="${l.c}" ${l.c===sel?"selected":""}>${esc((l.disc+" › "+l.el).slice(0,110))}</option>`).join("");
+   const doms=[...new Set(list.map(x=>x.d))], rubs=[...new Set(list.map(x=>x.sub))];
+   h+=`<section class="card pad" id="factbox"><h2>${isNew?"Nouvelle activité":"Modifier l’activité"}</h2><form id="fact" style="margin-top:6px">
+   <div class="grid2"><div class="field" style="flex:1 1 320px"><label for="an">Nom</label><input type="text" id="an" required maxlength="200" value="${esc(a.n)}"></div>
+   <div class="field"><label for="at">Type</label><select id="at" class="in">${Object.entries(TYPES).map(([k,l])=>`<option value="${k}" ${k===a.t?"selected":""}>${l}</option>`).join("")}</select></div></div>
+   <div class="grid2"><div class="field"><label for="ad">Domaine</label><input type="text" id="ad" required maxlength="80" value="${esc(a.d)}" list="ldom"><datalist id="ldom">${doms.map(d=>`<option value="${esc(d)}">`).join("")}</datalist></div>
+   <div class="field"><label for="as">Rubrique</label><input type="text" id="as" required maxlength="80" value="${esc(a.sub)}" list="lrub"><datalist id="lrub">${rubs.map(d=>`<option value="${esc(d)}">`).join("")}</datalist></div></div>
+   ${[0,1,2].map(i=>`<div class="field"><label for="ac${i}">Ligne du bulletin ${i+1}${i?" (facultative)":""}</label><select id="ac${i}" class="in">${opts(a.codes[i]||"")}</select></div>`).join("")}
+   <div class="row" style="margin-top:14px"><button class="btn pri" type="submit">Enregistrer</button><button class="btn" type="button" data-aedit="">Fermer</button>
+   ${isNew?"":`<button class="btn" type="button" data-aarch="${a.arch?"0":"1"}">${a.arch?"Remettre en service":"Archiver cette activité"}</button>`}</div></form></section>`;
+  }
+ }
+ h+=`<section class="card wrap"><table style="min-width:720px"><thead><tr><th scope="col">Activité</th><th scope="col">Type</th><th scope="col">Lignes du bulletin rattachées</th><th scope="col"><span class="small">Action</span></th></tr></thead><tbody>${
+  rows.map(a=>`<tr ${a.arch?'style="opacity:.55"':""}><th scope="row">${esc(a.n)}${a.arch?` <span class="chip">Archivée</span>`:""}</th><td>${TYPES[a.t]||a.t}</td><td class="small">${a.codes.length?a.codes.map(c=>esc(lineLabel(c))).join("<br>"):`<span class="mute">Aucune</span>`}</td><td style="text-align:right"><button class="btn sm" data-aedit="${a.id}">Modifier</button></td></tr>`).join("")||`<tr><td colspan="4" class="mute">Aucune activité dans cette rubrique.</td></tr>`}</tbody></table></section>`;
  return h;
 }
 
@@ -411,7 +447,7 @@ async function importRef(){
   await step("Seuils","seuils",rows,"niveau,semestre");
  }
  ui.busy="";ui.note=`Référentiels chargés : ${lignes.length} lignes, ${acts.length} activités, ${liens.length} rattachements.`;
- await loadAll(); ui.view="param";
+ await loadAll(); ui.view="param"; ui.ptab="annee";
 }
 async function createYear(lib){
  const y=(await run(sb.from("annees").insert({libelle:lib,courante:true}).select()))[0];
@@ -447,6 +483,24 @@ async function restorePupil(id){
  ui.note="Élève réintégré.";
  await loadAll();
 }
+async function saveAct(id,f){
+ const codes=[...new Set(f.codes.filter(Boolean))];
+ if(id==="new"){
+  id="N"+Date.now().toString(36).toUpperCase();
+  await run(sb.from("activites").insert({id,cycle:ui.acy,domaine:f.d,rubrique:f.sub,ordre:MAXORDRE+1,nom:f.n,type:f.t}));
+ }else{
+  await run(sb.from("activites").update({domaine:f.d,rubrique:f.sub,nom:f.n,type:f.t}).eq("id",id));
+  await run(sb.from("activite_lignes").delete().eq("activite_id",id));
+ }
+ if(codes.length) await run(sb.from("activite_lignes").insert(codes.map(c=>({activite_id:id,ligne_code:c}))));
+ ui.aedit=null;ui.asub=f.d+"|"+f.sub;ui.note=`Activité « ${f.n} » enregistrée, rattachée à ${codes.length} ligne${codes.length>1?"s":""}.`;
+ await loadAll(); ui.view="param";
+}
+async function archiveAct(id,on){
+ await run(sb.from("activites").update({archivee:on}).eq("id",id));
+ ui.aedit=null;ui.note=on?"Activité archivée : elle n’est plus proposée, les acquis déjà saisis sont conservés.":"Activité remise en service.";
+ await loadAll(); ui.view="param";
+}
 async function closeSem(){
  await run(sb.from("semestres").update({cloture:true}).eq("id",SEMROW.id));
  ui.confirmClose=false;ui.note="Semestre 1 clôturé : l’appli est passée au semestre 2.";
@@ -459,8 +513,11 @@ document.addEventListener("click",e=>{
  if(t.id==="sortir"){sb.auth.signOut().then(()=>{me=null;YEAR=null;SEMROW=null;PUPILS=[];ui.phase="login";ui.note="";ui.err="";render();});return;}
  if(d.reload){location.reload();return;}
  if(d.print){window.print();return;}
- if(d.import){ui.busy="Lecture du classeur…";ui.note="";render();guard(importRef);return;}
+ if(d.import&&isDir()&&!DATA.acts.length&&!ALLACTS.length){ui.busy="Lecture du classeur…";ui.note="";render();guard(importRef);return;}
  if(d.closesem){ if(d.closesem==="yes"){guard(closeSem);return;} ui.confirmClose=d.closesem==="ask"; render(); return; }
+ if(d.ptab){ui.ptab=d.ptab;ui.aedit=null;ui.note="";render();return;}
+ if(d.aedit!==undefined&&isDir()){ui.aedit=d.aedit||null;ui.note="";render();const f=document.getElementById("factbox");if(f)f.scrollIntoView({block:"start"});return;}
+ if(d.aarch&&isDir()&&ui.aedit&&ui.aedit!=="new"){guard(()=>archiveAct(ui.aedit,d.aarch==="1"));return;}
  if(d.edit!==undefined&&isDir()){ui.edit=d.edit||null;ui.confirmRetire=false;ui.note="";render();const f=document.getElementById("fiche");if(f)f.scrollIntoView({block:"center"});return;}
  if(d.retire&&isDir()){ if(d.retire==="yes"){guard(()=>retirePupil(ui.edit));return;} ui.confirmRetire=d.retire==="ask"; render(); return; }
  if(d.restore&&isDir()){guard(()=>restorePupil(d.restore));return;}
@@ -490,6 +547,8 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("change",e=>{
  const t=e.target, d=t.dataset;
+ if(d.acy){ui.acy=t.value;ui.asub=null;ui.aedit=null;render();return;}
+ if(d.asub){ui.asub=t.value;ui.aedit=null;render();return;}
  if(d.seuil&&isDir()){
   const [lv,s]=d.seuil.split("-"), cur=seuil(lv,+s).slice(), v=Math.max(0,Math.min(100,Math.round(+t.value||0)));
   cur[+d.i]=v; store.seuils[d.seuil]=cur; t.value=v;
@@ -514,6 +573,10 @@ document.addEventListener("submit",e=>{
    if(error){ui.note="Connexion refusée : vérifiez l’adresse et le mot de passe.";render();const em=document.getElementById("em");if(em) em.value=email;}
    else{ui.note="";start();}});
  }else if(f.id==="fannee"){guard(()=>createYear(f.querySelector("#al").value.trim()));}
+ else if(f.id==="fact"){
+  const v=id=>f.querySelector("#"+id).value.trim(), x={n:v("an"),t:v("at"),d:v("ad"),sub:v("as"),codes:[v("ac0"),v("ac1"),v("ac2")]};
+  if(isDir()&&x.n&&x.d&&x.sub&&TYPES[x.t]&&!x.d.includes("|")&&!x.sub.includes("|")) guard(()=>saveAct(ui.aedit,x));
+ }
  else if(f.id==="fedit"){
   const prenom=f.querySelector("#mp").value.trim(), nom=f.querySelector("#mn").value.trim(), lv=f.querySelector("#ml").value;
   if(isDir()&&prenom&&nom&&CYCLE[lv]&&pupil(ui.edit)) guard(()=>editPupil(ui.edit,prenom,nom,lv));
