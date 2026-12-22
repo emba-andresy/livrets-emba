@@ -64,6 +64,22 @@ async def main():
         t0=await txt(); check('élève retiré : hors liste, données gardées, visible dans les retirés', await pg.evaluate(f"__T.eleves.find(e=>e.id==='{jul}').actif")==False and '2 élèves' in t0 and 'Élèves retirés' in t0 and await pg.evaluate("__T.bulletins.length")==3, t0[:200])
         await pg.click(f'[data-restore="{jul}"]'); await pg.wait_for_timeout(500)
         check('élève réintégré', '3 élèves' in await txt() and await pg.evaluate("__T.bulletins.length")==3, (await txt())[:120])
+        # photo de l'élève
+        import io
+        from PIL import Image
+        def png(w,h,c):
+            b=io.BytesIO(); Image.new('RGB',(w,h),c).save(b,'PNG'); return b.getvalue()
+        await pg.click(f'[data-edit="{cam}"]'); await pg.set_input_files('#pfile',{'name':'portrait.png','mimeType':'image/png','buffer':png(1600,1200,'#c96')}); await pg.wait_for_timeout(800)
+        r=await pg.evaluate(f"[JSON.stringify(__S['photos-eleves']||{{}}),__T.eleves.find(e=>e.id==='{cam}').photo]")
+        o=json.loads(r[0]).get(cam+'.jpg',{})
+        check('photo élève : réduite, en JPEG, rangée sous l’identifiant de l’élève', o.get('type')=='image/jpeg' and 0<o.get('size',0)<200000 and r[1]==cam+'.jpg', r)
+        await pg.wait_for_timeout(300); n=await pg.evaluate("[...document.querySelectorAll('img.avatar')].filter(i=>i.getAttribute('src')).length")
+        check('photo élève affichée dans la liste et la fiche', n>=1, n)
+        await pg.click(f'[data-edit="{cam}"]'); await pg.click('[data-pphotodel]'); await pg.wait_for_timeout(500)
+        check('photo élève retirée', await pg.evaluate(f"[Object.keys(__S['photos-eleves']).length,__T.eleves.find(e=>e.id==='{cam}').photo]")==[0,None])
+        await pg.click(f'[data-edit="{cam}"]'); await pg.set_input_files('#pfile',{'name':'notes.txt','mimeType':'text/plain','buffer':b'bonjour'}); await pg.wait_for_timeout(600)
+        check('fichier non image refusé avec un message', 'pas une image lisible' in await txt() and await pg.evaluate("Object.keys(__S['photos-eleves']).length")==0, (await txt())[:160])
+        await pg.evaluate("document.querySelector('.err')&&document.querySelector('.err').remove()")
         # activités
         await pg.click(f'[data-open="{cam}"][data-view=activites]')
         btns=await pg.query_selector_all('[data-act][data-s="2"]')
@@ -124,6 +140,12 @@ async def main():
         check('activité modifiée : nom, type, un rattachement retiré, les autres intacts', r==['Activité renommée','P',1,n0-1], r)
         await pg.click(f'[data-aedit="{nid}"]'); await pg.click('[data-aarch="1"]'); await pg.wait_for_timeout(600)
         check('activité archivée : marquée, gardée en base', 'Archivée' in await txt() and await pg.evaluate(f"__T.activites.find(x=>x.id==='{nid}').archivee")==True and await pg.evaluate("__T.activites.length")==1547)
+        await pg.click('[data-aedit="A0001"]'); await pg.set_input_files('#afile',{'name':'x.png','mimeType':'image/png','buffer':png(2000,1250,'#39c')}); await pg.wait_for_timeout(800)
+        check('photo d’activité enregistrée', await pg.evaluate("[!!__S['photos-activites']['A0001.jpg'],__T.activites.find(a=>a.id==='A0001').photo]")==[True,'A0001.jpg'])
+        await pg.set_input_files('#lot',[{'name':'a0002.JPG','mimeType':'image/jpeg','buffer':png(800,500,'#693')},{'name':'A0003.png','mimeType':'image/png','buffer':png(800,500,'#963')},{'name':'vacances.png','mimeType':'image/png','buffer':png(50,50,'#000')}]); await pg.wait_for_timeout(1500)
+        t1=await txt(); check('import en lot : 2 photos rattachées par nom de fichier, 1 fichier signalé inconnu', '2 photos importées sur 3' in t1 and 'vacances.png' in t1 and await pg.evaluate("Object.keys(__S['photos-activites']).sort().join()")=='A0001.jpg,A0002.jpg,A0003.jpg', t1[:300])
+        await pg.click('[data-nav=eleves]'); await pg.click(f'[data-open="{cam}"][data-view=activites]'); await pg.wait_for_timeout(400)
+        n=await pg.evaluate("[...document.querySelectorAll('.act img.thumb')].filter(i=>i.getAttribute('src')).length"); check('vignettes visibles pendant la saisie des activités', n==3, n)
         await pg.click('[data-nav=eleves]'); check('activité archivée : plus comptée pour les élèves', '/ 622' in await txt(), (await txt())[:200])
         await pg.click('[data-nav=param]')
         # rechargement : tout revient de la base

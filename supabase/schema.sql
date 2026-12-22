@@ -19,6 +19,7 @@ create table eleves (
   nom text not null,
   prenom text not null,
   ambiance ambiance not null,
+  photo text,
   actif boolean not null default true,
   cree_le timestamptz not null default now()
 );
@@ -223,3 +224,23 @@ end $$;
 revoke execute on function nouveau_compte() from public, anon, authenticated;
 create trigger apres_creation_compte after insert on auth.users
   for each row execute function nouveau_compte();
+
+-- Photos : deux espaces de stockage privés (JPEG, 1 Mo au plus)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
+  ('photos-eleves', 'photos-eleves', false, 1048576, array['image/jpeg']),
+  ('photos-activites', 'photos-activites', false, 1048576, array['image/jpeg'])
+on conflict (id) do nothing;
+
+-- Photo d'élève : fichier nommé <identifiant de l'élève>.jpg, lisible par qui voit l'élève
+create policy photos_eleves_lecture on storage.objects for select to authenticated using (
+  bucket_id = 'photos-eleves' and case when name ~ '^[0-9a-f-]{36}[.]jpg$' then public.eleve_visible(left(name, 36)::uuid) else false end);
+create policy photos_activites_lecture on storage.objects for select to authenticated using (
+  bucket_id = 'photos-activites' and public.mon_ambiance() is not null);
+-- Dépôt, remplacement et retrait : direction seulement
+create policy photos_ajout on storage.objects for insert to authenticated with check (
+  bucket_id in ('photos-eleves', 'photos-activites') and public.est_direction());
+create policy photos_remplacement on storage.objects for update to authenticated
+  using (bucket_id in ('photos-eleves', 'photos-activites') and public.est_direction())
+  with check (bucket_id in ('photos-eleves', 'photos-activites') and public.est_direction());
+create policy photos_retrait on storage.objects for delete to authenticated using (
+  bucket_id in ('photos-eleves', 'photos-activites') and public.est_direction());

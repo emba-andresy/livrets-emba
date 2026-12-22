@@ -26,7 +26,12 @@
   if(this.op==="delete"){const keep=tab.filter(r=>!this.f.every(f=>f(r)));tab.length=0;tab.push(...keep);return {data:null,error:null};}
   if(this.op==="update"){tab.filter(r=>this.f.every(f=>f(r))).forEach(r=>Object.assign(r,this.patch));return {data:null,error:null};}
  }).then(res,rej);};
- window.supabase={createClient:()=>({from:t=>new Q(t),auth:{
+ const S=window.__S={};
+ const storage={from:b=>({
+  upload:async(path,blob,o)=>{window.__calls.push("upload "+b);if(window.__failUp&&window.__failUp(path))return {error:{message:"refus"}};(S[b]||(S[b]={}))[path]={size:blob.size,type:blob.type,opts:o};return {data:{path},error:null};},
+  remove:async paths=>{window.__calls.push("remove "+b);for(const p of paths) if(S[b]) delete S[b][p];return {data:[],error:null};},
+  createSignedUrls:async paths=>({data:paths.map(p=>({path:p,signedUrl:(S[b]&&S[b][p])?"data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==#"+p:null})),error:null})})};
+ window.supabase={createClient:()=>({storage,from:t=>new Q(t),auth:{
   getSession:async()=>({data:{session}}), getUser:async()=>({data:{user:session&&session.user}}),
   signInWithPassword:async({email,password})=>{const u=USERS.find(x=>x.email===email&&x.pw===password);if(!u)return {error:{message:"bad"}};session={user:{id:u.id,email}};return {error:null};},
   signOut:async()=>{session=null;return {};}}})};

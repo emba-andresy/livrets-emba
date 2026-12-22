@@ -55,6 +55,41 @@ async function all(table,order,filter){
 }
 async function run(q){const {data,error}=await q; if(error) throw error; return data;}
 
+/* ---------- photos (stockage privé, adresses temporaires) ---------- */
+const B_ELEVES="photos-eleves", B_ACTS="photos-activites";
+const urlCache={};
+function ph(bucket,path,cls,alt){return path?`<img class="${cls}" data-ph="${bucket}|${esc(path)}" alt="${esc(alt||"")}" ${urlCache[bucket+"|"+path]?`src="${urlCache[bucket+"|"+path]}"`:""}>`:"";}
+async function hydrate(){
+ const need={};
+ for(const im of document.querySelectorAll("img[data-ph]")){const k=im.dataset.ph; if(urlCache[k]){if(!im.getAttribute("src")) im.src=urlCache[k];} else {const [b,pa]=k.split("|"); (need[b]||(need[b]=new Set())).add(pa);}}
+ for(const b of Object.keys(need)){
+  const {data,error}=await sb.storage.from(b).createSignedUrls([...need[b]],3600);
+  if(error||!data) continue;
+  for(const d of data) if(d.signedUrl) urlCache[b+"|"+d.path]=d.signedUrl;
+ }
+ for(const im of document.querySelectorAll("img[data-ph]")){const u=urlCache[im.dataset.ph]; if(u&&!im.getAttribute("src")) im.src=u;}
+}
+function shrink(file,max,quality){
+ return new Promise((res,rej)=>{
+  const img=new Image(), u=URL.createObjectURL(file);
+  img.onload=()=>{const k=Math.min(1,max/Math.max(img.width,img.height)), c=document.createElement("canvas");
+   c.width=Math.max(1,Math.round(img.width*k)); c.height=Math.max(1,Math.round(img.height*k));
+   const g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,c.width,c.height); g.drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(u);
+   c.toBlob(b=>b?res(b):rej(new Error("image illisible")),"image/jpeg",quality);};
+  img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("ce fichier n’est pas une image lisible"));};
+  img.src=u;});
+}
+async function putPhoto(bucket,path,file,max){
+ const blob=await shrink(file,max,0.82);
+ const {error}=await sb.storage.from(bucket).upload(path,blob,{upsert:true,contentType:"image/jpeg",cacheControl:"3600"});
+ if(error) throw error;
+ delete urlCache[bucket+"|"+path];
+}
+async function dropPhoto(bucket,path){
+ const {error}=await sb.storage.from(bucket).remove([path]); if(error) throw error;
+ delete urlCache[bucket+"|"+path];
+}
+
 /* file d'attente des enregistrements : dans l'ordre, arrêt à la première erreur */
 let chain=Promise.resolve(), pending=0, broken=false;
 function push(fn){
@@ -133,7 +168,7 @@ function buildRef(lignes,acts,liens){
  for(const cy of ["C1","C2","C3"]) byCycle[cy]={all:[],subs:{}};
  for(const l of lignes) DATA.grid[l.cycle].push({c:l.code,disc:l.discipline,dom:l.domaine,el:l.libelle,auto:l.auto});
  const byId={}; ALLACTS=[]; MAXORDRE=0;
- for(const a of acts){ const x={id:a.id,cy:a.cycle,d:a.domaine,sub:a.rubrique,n:a.nom,t:a.type,arch:!!a.archivee,codes:[]}; byId[a.id]=x; ALLACTS.push(x); if(a.ordre>MAXORDRE) MAXORDRE=a.ordre;
+ for(const a of acts){ const x={id:a.id,cy:a.cycle,d:a.domaine,sub:a.rubrique,n:a.nom,t:a.type,arch:!!a.archivee,codes:[],photo:a.photo||null}; byId[a.id]=x; ALLACTS.push(x); if(a.ordre>MAXORDRE) MAXORDRE=a.ordre;
   if(x.arch) continue; DATA.acts.push(x);
   const C=byCycle[x.cy]; C.all.push(x); (C.subs[x.d+"|"+x.sub]||(C.subs[x.d+"|"+x.sub]=[])).push(x);}
  for(const k of liens){const a=byId[k.activite_id]; if(!a) continue; a.codes.push(k.ligne_code); if(!a.arch) (byCode[k.ligne_code]||(byCode[k.ligne_code]=[])).push(a);}
@@ -144,7 +179,7 @@ async function loadPupils(years,allSems){
   all("positions",["bulletin_id","ligne_code"]), all("appreciations",["bulletin_id","cle"]), all("statuts",["eleve_id","activite_id"],q=>q.eq("annee_id",YEAR.id))]);
  const lvOf={}; for(const i of insc) lvOf[i.eleve_id+"|"+i.annee_id]=i.niveau;
  RETIRES=eleves.filter(e=>!e.actif).map(e=>({id:e.id,n:e.prenom+" "+e.nom,amb:e.ambiance}));
- PUPILS=eleves.filter(e=>e.actif&&lvOf[e.id+"|"+YEAR.id]).map(e=>({id:e.id,prenom:e.prenom,nom:e.nom,n:e.prenom+" "+e.nom,lv:lvOf[e.id+"|"+YEAR.id],amb:e.ambiance}));
+ PUPILS=eleves.filter(e=>e.actif&&lvOf[e.id+"|"+YEAR.id]).map(e=>({id:e.id,prenom:e.prenom,nom:e.nom,n:e.prenom+" "+e.nom,lv:lvOf[e.id+"|"+YEAR.id],amb:e.ambiance,photo:e.photo||null}));
  store.status={}; for(const s of stats) (store.status[s.eleve_id]||(store.status[s.eleve_id]={}))[s.activite_id]=s.statut;
  const semById={}; for(const s of allSems) semById[s.id]=s;
  const posBy={}, appBy={};
@@ -190,6 +225,7 @@ function render(){
   h=({eleves:vEleves,activites:vActivites,bulletin:vBulletin,apercu:vApercu,relecture:vRelecture,param:vParam})[ui.view]();
  }
  app.innerHTML=err+h;
+ hydrate();
 }
 function vLogin(){
  return `<section class="card login"><h1>Connexion</h1><p class="mute" style="margin:4px 0 0">Application réservée à l’équipe de l’école.</p>
@@ -199,14 +235,14 @@ function vLogin(){
  <div class="row" style="margin-top:16px"><button class="btn pri" type="submit">${ui.busy?"Connexion…":"Se connecter"}</button></div></form></section>`;
 }
 function head(p,title,right){
- return `<div class="row between end noprint"><div><p class="mute" style="margin:0"><a href="#" data-nav="eleves">Élèves</a> › ${esc(p.n)} · ${p.lv}</p><h1>${title}</h1></div><div class="row">${right}</div></div>
+ return `<div class="row between end noprint"><div><p class="mute" style="margin:0"><a href="#" data-nav="eleves">Élèves</a> › ${esc(p.n)} · ${p.lv}</p><h1>${title}</h1></div>${ph(B_ELEVES,p.photo,"avatar lg","Photo de "+p.n)}<div class="row">${right}</div></div>
  <div class="tabs"><button data-view="activites" aria-pressed="${ui.view==="activites"}">Activités</button><button data-view="bulletin" aria-pressed="${ui.view==="bulletin"}">Bulletin</button><button data-view="apercu" aria-pressed="${ui.view==="apercu"}">Aperçu du livret</button></div>`;
 }
 function chipState(pid){const s=STATE[bull(pid).state];return `<span class="chip ${s[1]}">${s[0]}</span>`;}
 
 function vEleves(){
  const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr><th scope="col">Élève</th><th scope="col">Niveau</th><th scope="col">Activités acquises cette année</th><th scope="col">Bulletin du semestre</th><th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${list.map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all);
-  return `<tr><th scope="row">${esc(p.n)}</th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${all.length?Math.round(100*a/all.length):0}%"></i></div><span>${a} / ${all.length}</span></div></td><td>${chipState(p.id)}</td>
+  return `<tr><th scope="row"><span class="who">${ph(B_ELEVES,p.photo,"avatar","")||`<span class="avatar vide" aria-hidden="true"></span>`}${esc(p.n)}</span></th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${all.length?Math.round(100*a/all.length):0}%"></i></div><span>${a} / ${all.length}</span></div></td><td>${chipState(p.id)}</td>
   <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm" data-open="${p.id}" data-view="activites">Activités</button><button class="btn sm" data-open="${p.id}" data-view="bulletin">Bulletin</button>${isDir()?`<button class="btn sm" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button>`:""}</span></td></tr>`;}).join("")}</tbody></table></div>`;
  const ambs=isDir()?["6-12","3-6"]:[me.ambiance];
  const lvls=ambs.flatMap(a=>AMB_LEVELS[a]);
@@ -222,6 +258,10 @@ function vEleves(){
   <div class="field"><label for="mn">Nom</label><input type="text" id="mn" required maxlength="60" value="${esc(ed.nom)}"></div>
   <div class="field"><label for="ml">Niveau</label><select id="ml" class="in" ${figé?"disabled":""}>${edl.map(l=>`<option ${l===ed.lv?"selected":""}>${l}</option>`).join("")}</select></div>
   <button class="btn pri" type="submit">Enregistrer</button><button class="btn" type="button" data-edit="">Fermer</button></form>
+  <div class="row" style="margin-top:12px;align-items:center">${ph(B_ELEVES,ed.photo,"avatar xl","Photo de "+ed.n)||`<span class="avatar xl vide" aria-hidden="true"></span>`}
+  <div><label class="btn" for="pfile">${ed.photo?"Changer la photo":"Ajouter une photo"}</label><input type="file" id="pfile" accept="image/*" data-pphoto="${ed.id}" class="vh">
+  ${ed.photo?` <button class="btn" type="button" data-pphotodel="${ed.id}">Retirer la photo</button>`:""}
+  <p class="mute small" style="margin:6px 0 0">La photo est réduite avant l’envoi et n’est visible que de l’équipe de l’ambiance et de la direction.</p></div></div>
   <p class="mute small" style="margin:8px 0 0">${figé?"Le niveau ne se change pas tant que le bulletin du semestre est en relecture ou validé : faites-le rouvrir d’abord.":"Changer de niveau garde les activités déjà acquises. Si l’élève change de cycle, le bulletin en cours repart de la grille du nouveau cycle."}</p>
   ${ui.confirmRetire?`<p class="msg" style="margin-top:10px">Retirer ${esc(ed.n)} de la liste ? Ses activités et ses bulletins sont conservés, et la direction peut le réintégrer. <button class="btn sm pri" data-retire="yes">Confirmer le retrait</button> <button class="btn sm" data-retire="no">Annuler</button></p>`:`<div class="row" style="margin-top:10px"><button class="btn" data-retire="ask">Retirer de la liste (départ de l’école)</button></div>`}</section>`;
  }
@@ -242,7 +282,7 @@ function vActivites(){
   side+=`<button data-sub="${esc(k)}" aria-pressed="${k===ui.sub}"><b style="font-weight:inherit">${esc(s)}</b><span>${countAcq(p,C.subs[k])}/${C.subs[k].length}</span></button>`;}
  const list=C.subs[ui.sub], lock=locked(p.id);
  const cards=list.map(a=>{const st=status(p,a);
-  return `<div class="card act ${a.t}"><div class="n">${a.t==="P"?"★ ":""}${esc(a.n)}</div><div class="seg" role="group" aria-label="Niveau">${STAT.map((l,i)=>`<button data-act="${a.id}" data-s="${i}" aria-pressed="${st===i}">${l}</button>`).join("")}</div></div>`;}).join("");
+  return `<div class="card act ${a.t}">${ph(B_ACTS,a.photo,"thumb","")}<div class="n">${a.t==="P"?"★ ":""}${esc(a.n)}</div><div class="seg" role="group" aria-label="Niveau">${STAT.map((l,i)=>`<button data-act="${a.id}" data-s="${i}" aria-pressed="${st===i}">${l}</button>`).join("")}</div></div>`;}).join("");
  return head(p,"Activités Montessori",chipState(p.id))+
  (lock?`<p class="msg">Le bulletin de ce semestre est ${bull(p.id).state==="v"?"validé":"en relecture"} : la saisie reste possible, mais elle ne modifiera plus ce bulletin.</p>`:"")+
  `<div class="split"><aside class="card side" aria-label="Rubriques">${side}</aside><section class="list"><div class="row between"><h2>${esc(ui.sub.split("|")[1])}</h2><span class="mute small">${countAcq(p,list)} acquises sur ${list.length} · ★ palier · <i>italique</i> : entraînement</span></div>${cards}</section></div>`;
@@ -380,7 +420,10 @@ function vActsParam(){
  let h=`<section class="card pad"><h2>Activités Montessori</h2><p class="mute small" style="margin:4px 0 10px">Une activité se rattache à une, deux ou trois lignes du bulletin. Un changement s’applique tout de suite aux bulletins en brouillon ; les bulletins en relecture ou validés ne changent pas. Une activité ne se supprime pas : elle s’archive, et les acquis déjà saisis sont conservés.</p>
  <div class="grid2"><div class="field"><label for="acy">Cycle</label><select id="acy" class="in" data-acy="1">${["C1","C2","C3"].map(c=>`<option value="${c}" ${c===cy?"selected":""}>${CYNAME[c]}</option>`).join("")}</select></div>
  <div class="field"><label for="asub">Rubrique</label><select id="asub" class="in" data-asub="1">${subs.map(k=>`<option value="${esc(k)}" ${k===ui.asub?"selected":""}>${esc(k.replace("|"," › "))}</option>`).join("")}</select></div>
- <button class="btn" data-aedit="new">Ajouter une activité</button></div></section>`;
+ <button class="btn" data-aedit="new">Ajouter une activité</button></div>
+ <div class="row" style="margin-top:14px;align-items:center"><label class="btn" for="lot">Importer des photos en lot</label><input type="file" id="lot" accept="image/*" multiple data-lot="1" class="vh">
+ <span class="mute small">${ALLACTS.filter(a=>a.photo).length} activités sur ${ALLACTS.length} ont une photo. En lot, chaque fichier porte l’identifiant de son activité, par exemple A0001.jpg.</span></div>
+ ${ui.busy?`<p class="msg" role="status" style="margin-top:10px">${esc(ui.busy)}</p>`:""}</section>`;
  if(ui.aedit){
   const isNew=ui.aedit==="new", a=isNew?{id:"",n:"",t:"A",d:(ui.asub||"|").split("|")[0],sub:(ui.asub||"|").split("|")[1],codes:[],arch:false}:ALLACTS.find(x=>x.id===ui.aedit);
   if(a){
@@ -392,12 +435,14 @@ function vActsParam(){
    <div class="grid2"><div class="field"><label for="ad">Domaine</label><input type="text" id="ad" required maxlength="80" value="${esc(a.d)}" list="ldom"><datalist id="ldom">${doms.map(d=>`<option value="${esc(d)}">`).join("")}</datalist></div>
    <div class="field"><label for="as">Rubrique</label><input type="text" id="as" required maxlength="80" value="${esc(a.sub)}" list="lrub"><datalist id="lrub">${rubs.map(d=>`<option value="${esc(d)}">`).join("")}</datalist></div></div>
    ${[0,1,2].map(i=>`<div class="field"><label for="ac${i}">Ligne du bulletin ${i+1}${i?" (facultative)":""}</label><select id="ac${i}" class="in">${opts(a.codes[i]||"")}</select></div>`).join("")}
+   ${isNew?`<p class="mute small" style="margin:12px 0 0">La photo s’ajoute après le premier enregistrement.</p>`:`<div class="row" style="margin-top:12px;align-items:center">${ph(B_ACTS,a.photo,"thumb xl","Photo de l’activité")||`<span class="thumb xl vide" aria-hidden="true"></span>`}
+   <div><label class="btn" for="afile">${a.photo?"Changer la photo":"Ajouter une photo"}</label><input type="file" id="afile" accept="image/*" data-aphoto="${a.id}" class="vh">${a.photo?` <button class="btn" type="button" data-aphotodel="${a.id}">Retirer la photo</button>`:""}</div></div>`}
    <div class="row" style="margin-top:14px"><button class="btn pri" type="submit">Enregistrer</button><button class="btn" type="button" data-aedit="">Fermer</button>
    ${isNew?"":`<button class="btn" type="button" data-aarch="${a.arch?"0":"1"}">${a.arch?"Remettre en service":"Archiver cette activité"}</button>`}</div></form></section>`;
   }
  }
  h+=`<section class="card wrap"><table style="min-width:720px"><thead><tr><th scope="col">Activité</th><th scope="col">Type</th><th scope="col">Lignes du bulletin rattachées</th><th scope="col"><span class="small">Action</span></th></tr></thead><tbody>${
-  rows.map(a=>`<tr ${a.arch?'style="opacity:.55"':""}><th scope="row">${esc(a.n)}${a.arch?` <span class="chip">Archivée</span>`:""}</th><td>${TYPES[a.t]||a.t}</td><td class="small">${a.codes.length?a.codes.map(c=>esc(lineLabel(c))).join("<br>"):`<span class="mute">Aucune</span>`}</td><td style="text-align:right"><button class="btn sm" data-aedit="${a.id}">Modifier</button></td></tr>`).join("")||`<tr><td colspan="4" class="mute">Aucune activité dans cette rubrique.</td></tr>`}</tbody></table></section>`;
+  rows.map(a=>`<tr ${a.arch?'style="opacity:.55"':""}><th scope="row"><span class="who">${ph(B_ACTS,a.photo,"thumb","")}<span>${esc(a.n)} <span class="mute small">${a.id}</span></span></span>${a.arch?` <span class="chip">Archivée</span>`:""}</th><td>${TYPES[a.t]||a.t}</td><td class="small">${a.codes.length?a.codes.map(c=>esc(lineLabel(c))).join("<br>"):`<span class="mute">Aucune</span>`}</td><td style="text-align:right"><button class="btn sm" data-aedit="${a.id}">Modifier</button></td></tr>`).join("")||`<tr><td colspan="4" class="mute">Aucune activité dans cette rubrique.</td></tr>`}</tbody></table></section>`;
  return h;
 }
 
@@ -459,7 +504,7 @@ async function addPupil(prenom,nom,lv){
  const e=(await run(sb.from("eleves").insert({prenom,nom,ambiance:AMB_OF(lv)}).select()))[0];
  await run(sb.from("inscriptions").insert({eleve_id:e.id,annee_id:YEAR.id,niveau:lv}));
  const b=(await run(sb.from("bulletins").insert({eleve_id:e.id,semestre_id:SEMROW.id}).select()))[0];
- PUPILS.push({id:e.id,prenom,nom,n:prenom+" "+nom,lv,amb:e.ambiance});
+ PUPILS.push({id:e.id,prenom,nom,n:prenom+" "+nom,lv,amb:e.ambiance,photo:null});
  PUPILS.sort((a,b)=>a.nom.localeCompare(b.nom,"fr")||a.prenom.localeCompare(b.prenom,"fr"));
  store.bull[e.id]={id:b.id,pos:{},app:{},state:"b",comment:""};
  ui.note=`${prenom} ${nom} ajouté en ${lv}.`;
@@ -482,6 +527,29 @@ async function restorePupil(id){
  await run(sb.from("eleves").update({actif:true}).eq("id",id));
  ui.note="Élève réintégré.";
  await loadAll();
+}
+async function setPupilPhoto(id,file){
+ const p=pupil(id), path=id+".jpg";
+ if(file){await putPhoto(B_ELEVES,path,file,480); await run(sb.from("eleves").update({photo:path}).eq("id",id)); p.photo=path; ui.note=`Photo de ${p.n} enregistrée.`;}
+ else{await dropPhoto(B_ELEVES,path); await run(sb.from("eleves").update({photo:null}).eq("id",id)); p.photo=null; ui.note=`Photo de ${p.n} retirée.`;}
+}
+async function setActPhoto(id,file){
+ const a=ALLACTS.find(x=>x.id===id), path=id+".jpg";
+ if(file){await putPhoto(B_ACTS,path,file,640); await run(sb.from("activites").update({photo:path}).eq("id",id)); a.photo=path; ui.note="Photo de l’activité enregistrée.";}
+ else{await dropPhoto(B_ACTS,path); await run(sb.from("activites").update({photo:null}).eq("id",id)); a.photo=null; ui.note="Photo de l’activité retirée.";}
+}
+async function importPhotos(files){
+ const byId={}; for(const a of ALLACTS) byId[a.id.toUpperCase()]=a;
+ let ok=0; const inconnus=[], rates=[];
+ for(let i=0;i<files.length;i++){
+  const f=files[i], a=byId[f.name.replace(/\.[^.]*$/,"").trim().toUpperCase()];
+  ui.busy=`Import des photos : ${i+1} / ${files.length}`; render();
+  if(!a){inconnus.push(f.name);continue;}
+  try{const path=a.id+".jpg"; await putPhoto(B_ACTS,path,f,640); await run(sb.from("activites").update({photo:path}).eq("id",a.id)); a.photo=path; ok++;}
+  catch(e){rates.push(f.name);}
+ }
+ ui.busy="";
+ ui.note=`${ok} photo${ok>1?"s":""} importée${ok>1?"s":""} sur ${files.length}.`+(inconnus.length?` ${inconnus.length} fichier${inconnus.length>1?"s":""} sans activité correspondante : ${inconnus.slice(0,5).join(", ")}${inconnus.length>5?"…":""}.`:"")+(rates.length?` ${rates.length} en échec : ${rates.slice(0,5).join(", ")}${rates.length>5?"…":""}.`:"");
 }
 async function saveAct(id,f){
  const codes=[...new Set(f.codes.filter(Boolean))];
@@ -510,11 +578,14 @@ async function closeSem(){
 /* ---------- événements ---------- */
 document.addEventListener("click",e=>{
  const t=e.target.closest("button,a"); if(!t) return; const d=t.dataset; let keepNote=false;
+ if(ui.err&&!broken&&!d.reload) ui.err="";
  if(t.id==="sortir"){sb.auth.signOut().then(()=>{me=null;YEAR=null;SEMROW=null;PUPILS=[];ui.phase="login";ui.note="";ui.err="";render();});return;}
  if(d.reload){location.reload();return;}
  if(d.print){window.print();return;}
  if(d.import&&isDir()&&!DATA.acts.length&&!ALLACTS.length){ui.busy="Lecture du classeur…";ui.note="";render();guard(importRef);return;}
  if(d.closesem){ if(d.closesem==="yes"){guard(closeSem);return;} ui.confirmClose=d.closesem==="ask"; render(); return; }
+ if(d.pphotodel&&isDir()){guard(()=>setPupilPhoto(d.pphotodel,null));return;}
+ if(d.aphotodel&&isDir()){guard(()=>setActPhoto(d.aphotodel,null));return;}
  if(d.ptab){ui.ptab=d.ptab;ui.aedit=null;ui.note="";render();return;}
  if(d.aedit!==undefined&&isDir()){ui.aedit=d.aedit||null;ui.note="";render();const f=document.getElementById("factbox");if(f)f.scrollIntoView({block:"start"});return;}
  if(d.aarch&&isDir()&&ui.aedit&&ui.aedit!=="new"){guard(()=>archiveAct(ui.aedit,d.aarch==="1"));return;}
@@ -547,6 +618,13 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("change",e=>{
  const t=e.target, d=t.dataset;
+ if(t.type==="file"){
+  const files=[...t.files]; t.value=""; if(!files.length||!isDir()) return;
+  if(d.pphoto) guard(()=>setPupilPhoto(d.pphoto,files[0]));
+  else if(d.aphoto) guard(()=>setActPhoto(d.aphoto,files[0]));
+  else if(d.lot) guard(()=>importPhotos(files));
+  return;
+ }
  if(d.acy){ui.acy=t.value;ui.asub=null;ui.aedit=null;render();return;}
  if(d.asub){ui.asub=t.value;ui.aedit=null;render();return;}
  if(d.seuil&&isDir()){
