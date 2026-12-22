@@ -4,9 +4,11 @@ Application de l'École Montessori Bilingue d'Andrésy : les éducateurs validen
 
 ## Contenu
 
-- `supabase/schema.sql` — structure de la base et règles d'accès par rôle et par ambiance. Déjà exécuté dans le projet Supabase `livrets-emba` (région Paris).
-- `prototype/` — prototype fonctionnel à données fictives (enregistrement dans le navigateur). Point de départ des écrans ; pas encore relié à la base.
-- `tests/regles-acces.mjs` — vérifie les règles d'accès sur une base PostgreSQL locale (`npm i @electric-sql/pglite`, puis `node tests/regles-acces.mjs`).
+- `app/` — l'application publiée (Netlify) : connexion, élèves, activités, bulletins, relecture, paramétrage. `config.js` contient l'adresse du projet Supabase et sa clé publique.
+- `supabase/schema.sql` — structure de la base et règles d'accès par rôle et par ambiance (projet Supabase `livrets-emba`, région Paris).
+- `tests/regles-acces.mjs` — règles d'accès sur une base PostgreSQL locale (`npm i @electric-sql/pglite`, puis `node tests/regles-acces.mjs`).
+- `tests/ecrans.py` — parcours des écrans avec un faux Supabase en mémoire (`python3 tests/ecrans.py`, demande Playwright).
+- `prototype/` — ancien prototype à données fictives, conservé pour référence.
 
 ## Règles
 

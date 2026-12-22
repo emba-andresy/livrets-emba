@@ -180,7 +180,7 @@ create policy seuils_lecture on seuils for select to authenticated using (mon_am
 create policy seuils_gestion on seuils for all to authenticated using (est_direction()) with check (est_direction());
 
 -- Élèves : son ambiance pour l'éducateur, tout pour la direction
-create policy eleves_lecture on eleves for select to authenticated using (eleve_visible(id));
+create policy eleves_lecture on eleves for select to authenticated using (est_direction() or ambiance = mon_ambiance());
 create policy eleves_gestion on eleves for all to authenticated
   using (est_direction() or ambiance = mon_ambiance())
   with check (est_direction() or ambiance = mon_ambiance());
@@ -212,3 +212,16 @@ grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 revoke all on all tables in schema public from anon;
 revoke truncate, references, trigger on all tables in schema public from authenticated;
+
+-- Un compte créé dans Supabase reçoit un profil désactivé, que la direction complète et active dans l'appli
+create function nouveau_compte() returns trigger
+  language plpgsql security definer set search_path = public as
+$$ begin
+  insert into public.profils (id, nom, role, ambiance, actif)
+  values (new.id, coalesce(new.email, 'Nouveau compte'), 'educateur', '6-12', false)
+  on conflict (id) do nothing;
+  return new;
+end $$;
+revoke execute on function nouveau_compte() from public, anon, authenticated;
+create trigger apres_creation_compte after insert on auth.users
+  for each row execute function nouveau_compte();

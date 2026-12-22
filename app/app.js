@@ -1,0 +1,488 @@
+"use strict";
+/* Livrets EMBA — application reliée à Supabase.
+   Les données vivent dans la base ; la mémoire du navigateur ne garde que la session de connexion. */
+
+/* ---------- constantes ---------- */
+const CYCLE={TPS:"C1",PS:"C1",MS:"C1",GS:"C1",CP:"C2",CE1:"C2",CE2:"C2",CM1:"C3",CM2:"C3"};
+const LEVELS={C1:["TPS","PS","MS","GS"],C2:["CP","CE1","CE2"],C3:["CM1","CM2"]};
+const AMB_LEVELS={"3-6":LEVELS.C1,"6-12":LEVELS.C2.concat(LEVELS.C3)};
+const AMB_OF=lv=>CYCLE[lv]==="C1"?"3-6":"6-12";
+const CYNAME={C1:"Cycle 1 · maternelle",C2:"Cycle 2",C3:"Cycle 3"};
+const DEFAULT_SEUILS={"TPS-1":[5,15,40],"TPS-2":[10,30,55],"PS-1":[8,20,45],"PS-2":[15,40,65],"MS-1":[10,25,50],"MS-2":[15,45,70],"GS-1":[10,30,55],"GS-2":[20,50,75],
+ "CP-1":[10,30,55],"CP-2":[20,50,75],"CE1-1":[10,30,55],"CE1-2":[20,50,75],"CE2-1":[10,30,55],"CE2-2":[15,40,65],
+ "CM1-1":[8,20,45],"CM1-2":[12,28,50],"CM2-1":[8,20,45],"CM2-2":[12,28,50]};
+const POS=[[1,"NA","Non atteints"],[2,"PA","Partiellement atteints"],[3,"A","Atteints"],[4,"D","Dépassés"],["L","→","Prévu plus tard dans le cycle"],["N","○","Non évalué ce semestre"]];
+const POSLAB=Object.fromEntries(POS.map(p=>[p[0],p[1]]));
+const STAT=["Pas présenté","En cours","Acquis"];
+const STATE={b:["Brouillon",""],r:["En relecture","r"],v:["Validé","v"]};
+const ETAT={brouillon:"b",relecture:"r",valide:"v"}, ETAT_DB={b:"brouillon",r:"relecture",v:"valide"};
+const EN1={"ANG-1":"understanding spoken English","ANG-2":"topic vocabulary","ANG-3":"using words and short phrases","ANG-4":"songs and games"};
+const EN={"ANG-1":"listening","ANG-2":"speaking","ANG-3":"conversation","ANG-4":"songs and pronunciation","ANG-5":"reading","ANG-6":"writing","ANG-7":"cultural awareness"};
+
+/* ---------- état ---------- */
+const sb=window.supabase.createClient(window.EMBA_CONFIG.url,window.EMBA_CONFIG.key);
+let me=null;            // {id,nom,role,ambiance,actif,email}
+let YEAR=null, SEMS=[], SEMROW=null, SEM=1;
+let PUPILS=[];          // {id,n,prenom,nom,lv,amb}
+let DATA={grid:{C1:[],C2:[],C3:[]},acts:[]}, byCycle={}, byCode={};
+let store={status:{},bull:{},seuils:{},hist:{}};
+let PROFILS=[];
+const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:""};
+const isDir=()=>me&&me.role==="direction";
+
+/* ---------- outils ---------- */
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function pupil(id){return PUPILS.find(p=>p.id===id);}
+function seuils(){return store.seuils;}
+function seuil(lv,s){return store.seuils[lv+"-"+s]||DEFAULT_SEUILS[lv+"-"+s];}
+function bull(pid){return store.bull[pid]||(store.bull[pid]={id:null,pos:{},app:{},state:"b",comment:""});}
+function locked(pid){return bull(pid).state!=="b";}
+function val(v){return /^\d$/.test(String(v))?+v:v;}
+
+/* ---------- accès à la base ---------- */
+async function all(table,order,filter){
+ const out=[];
+ for(let from=0;;from+=1000){
+  let q=sb.from(table).select("*");
+  if(filter) q=filter(q);
+  for(const o of order) q=q.order(o);
+  const {data,error}=await q.range(from,from+999);
+  if(error) throw error;
+  out.push(...data);
+  if(data.length<1000) break;
+ }
+ return out;
+}
+async function run(q){const {data,error}=await q; if(error) throw error; return data;}
+
+/* file d'attente des enregistrements : dans l'ordre, arrêt à la première erreur */
+let chain=Promise.resolve(), pending=0, broken=false;
+function push(fn){
+ if(broken) return;
+ pending++; syncLabel();
+ chain=chain.then(async()=>{ if(!broken) await fn(); })
+  .catch(e=>{broken=true;ui.err="Un enregistrement n’a pas abouti ("+(e&&e.message?e.message:"erreur inconnue")+"). Rechargez la page pour repartir de ce qui est réellement enregistré.";render();})
+  .finally(()=>{pending--;syncLabel();});
+}
+function syncLabel(){const el=document.getElementById("sync"); if(el) el.textContent=broken?"Non enregistré":pending?"Enregistrement…":(me&&ui.phase==="app"?"Enregistré":"");}
+
+/* ---------- calculs ---------- */
+function status(p,a){const s=store.status[p.id]&&store.status[p.id][a.id];return s===undefined?0:s;}
+function setStatus(p,a,v){
+ (store.status[p.id]||(store.status[p.id]={}))[a.id]=v;
+ push(()=>run(sb.from("statuts").upsert({eleve_id:p.id,activite_id:a.id,annee_id:YEAR.id,statut:v,modifie_le:new Date().toISOString(),modifie_par:me.id},{onConflict:"eleve_id,activite_id,annee_id"})));
+}
+function countAcq(p,list){let n=0;for(const a of list) if(status(p,a)===2) n++;return n;}
+function proposal(p,line){
+ if(!line.auto) return null;
+ const acts=byCode[line.c]||[]; if(!acts.length) return null;
+ const pct=100*countAcq(p,acts)/acts.length, s=seuil(p.lv,SEM);
+ return pct>=s[2]?4:pct>=s[1]?3:pct>=s[0]?2:1;
+}
+function effective(p,line){const st=bull(p.id).pos[line.c];return st!==undefined?st:proposal(p,line);}
+function missing(p){return DATA.grid[CYCLE[p.lv]].filter(l=>effective(p,l)==null);}
+function discs(cy){const o=[];for(const l of DATA.grid[cy]) if(!o.includes(l.disc)) o.push(l.disc);return o;}
+function posRow(b,l,v,prop){return {bulletin_id:b.id,ligne_code:l.c,valeur:String(v),proposee:prop==null?null:String(prop)};}
+function setPos(p,l,v){
+ const b=bull(p.id); b.pos[l.c]=v; const prop=proposal(p,l);
+ push(()=>run(sb.from("positions").upsert(posRow(b,l,v,prop),{onConflict:"bulletin_id,ligne_code"})));
+}
+function setState(pid,state,comment){
+ const b=bull(pid); b.state=state; b.comment=comment||"";
+ const patch={etat:ETAT_DB[state],commentaire_direction:b.comment||null,valide_par:state==="v"?me.id:null,valide_le:state==="v"?new Date().toISOString():null};
+ push(()=>run(sb.from("bulletins").update(patch).eq("id",b.id)));
+}
+function sendToReview(p){
+ const b=bull(p.id), rows=[];
+ for(const l of DATA.grid[CYCLE[p.lv]]){const e=effective(p,l), prop=proposal(p,l); if(e!=null){b.pos[l.c]=e;rows.push(posRow(b,l,e,prop));}}
+ push(()=>run(sb.from("positions").upsert(rows,{onConflict:"bulletin_id,ligne_code"})));
+ setState(p.id,"r","");
+}
+const appTimers={};
+function setApp(pid,key,text){
+ const b=bull(pid); b.app[key]=text; const k=pid+"|"+key;
+ clearTimeout(appTimers[k]);
+ appTimers[k]=setTimeout(()=>{delete appTimers[k];const t=b.app[key];push(()=>run(sb.from("appreciations").upsert({bulletin_id:b.id,cle:key,texte:t},{onConflict:"bulletin_id,cle"})));},700);
+}
+
+/* ---------- chargement ---------- */
+async function loadAll(){
+ const user=(await sb.auth.getUser()).data.user;
+ const prof=await run(sb.from("profils").select("*").eq("id",user.id).maybeSingle());
+ me=prof?Object.assign({email:user.email},prof):{id:user.id,email:user.email,actif:false,nom:user.email};
+ if(!me.actif){ui.phase="attente";return;}
+ ui.amb=me.ambiance;
+ const years=await all("annees",["libelle"]);
+ YEAR=years.find(y=>y.courante)||null;
+ if(!YEAR){ui.phase="sansannee";return;}
+ const allSems=await all("semestres",["annee_id","numero"]);
+ SEMS=allSems.filter(s=>s.annee_id===YEAR.id);
+ SEMROW=SEMS.find(s=>!s.cloture)||SEMS[SEMS.length-1]||null;
+ if(!SEMROW){ui.phase="sansannee";return;}
+ SEM=SEMROW.numero;
+ const [lignes,acts,liens,seu]=await Promise.all([all("lignes",["ordre"]),all("activites",["ordre","id"]),all("activite_lignes",["activite_id","ligne_code"]),all("seuils",["niveau","semestre"])]);
+ buildRef(lignes,acts,liens);
+ store.seuils={}; for(const s of seu) store.seuils[s.niveau+"-"+s.semestre]=[s.partiel,s.atteint,s.depasse];
+ if(isDir()) PROFILS=await all("profils",["nom"]);
+ if(!lignes.length){ui.phase="sansref";return;}
+ await loadPupils(years,allSems);
+ ui.phase="app";
+}
+function buildRef(lignes,acts,liens){
+ DATA={grid:{C1:[],C2:[],C3:[]},acts:[]}; byCode={};
+ for(const cy of ["C1","C2","C3"]) byCycle[cy]={all:[],subs:{}};
+ for(const l of lignes) DATA.grid[l.cycle].push({c:l.code,disc:l.discipline,dom:l.domaine,el:l.libelle,auto:l.auto});
+ const byId={};
+ for(const a of acts){ if(a.archivee) continue; const x={id:a.id,cy:a.cycle,d:a.domaine,sub:a.rubrique,n:a.nom,t:a.type}; byId[a.id]=x; DATA.acts.push(x);
+  const C=byCycle[x.cy]; C.all.push(x); (C.subs[x.d+"|"+x.sub]||(C.subs[x.d+"|"+x.sub]=[])).push(x);}
+ for(const k of liens){const a=byId[k.activite_id]; if(a) (byCode[k.ligne_code]||(byCode[k.ligne_code]=[])).push(a);}
+}
+async function loadPupils(years,allSems){
+ const [eleves,insc,bulls,pos,apps,stats]=await Promise.all([
+  all("eleves",["nom","prenom","id"],q=>q.eq("actif",true)), all("inscriptions",["eleve_id","annee_id"]), all("bulletins",["id"]),
+  all("positions",["bulletin_id","ligne_code"]), all("appreciations",["bulletin_id","cle"]), all("statuts",["eleve_id","activite_id"],q=>q.eq("annee_id",YEAR.id))]);
+ const lvOf={}; for(const i of insc) lvOf[i.eleve_id+"|"+i.annee_id]=i.niveau;
+ PUPILS=eleves.filter(e=>lvOf[e.id+"|"+YEAR.id]).map(e=>({id:e.id,prenom:e.prenom,nom:e.nom,n:e.prenom+" "+e.nom,lv:lvOf[e.id+"|"+YEAR.id],amb:e.ambiance}));
+ store.status={}; for(const s of stats) (store.status[s.eleve_id]||(store.status[s.eleve_id]={}))[s.activite_id]=s.statut;
+ const semById={}; for(const s of allSems) semById[s.id]=s;
+ const posBy={}, appBy={};
+ for(const x of pos) (posBy[x.bulletin_id]||(posBy[x.bulletin_id]={}))[x.ligne_code]=val(x.valeur);
+ for(const x of apps) (appBy[x.bulletin_id]||(appBy[x.bulletin_id]={}))[x.cle]=x.texte;
+ store.bull={}; store.hist={};
+ for(const b of bulls){
+  const p=pupil(b.eleve_id); if(!p) continue;
+  if(b.semestre_id===SEMROW.id){store.bull[p.id]={id:b.id,pos:posBy[b.id]||{},app:appBy[b.id]||{},state:ETAT[b.etat],comment:b.commentaire_direction||""};continue;}
+  const s=semById[b.semestre_id]; if(!s) continue;
+  const lv=lvOf[p.id+"|"+s.annee_id]; if(!lv||CYCLE[lv]!==CYCLE[p.lv]) continue;
+  (store.hist[p.id]||(store.hist[p.id]={}))[LEVELS[CYCLE[lv]].indexOf(lv)*2+s.numero-1]=posBy[b.id]||{};
+ }
+ const sans=PUPILS.filter(p=>!store.bull[p.id]);
+ if(sans.length){
+  const made=await run(sb.from("bulletins").insert(sans.map(p=>({eleve_id:p.id,semestre_id:SEMROW.id}))).select());
+  for(const b of made) store.bull[b.eleve_id]={id:b.id,pos:{},app:{},state:"b",comment:""};
+ }
+}
+
+/* ---------- rendu ---------- */
+const app=document.getElementById("app");
+function render(){
+ const inApp=ui.phase==="app";
+ document.getElementById("sortir").hidden=!me;
+ document.getElementById("qui").textContent=me?(me.nom||me.email)+(me.actif?(isDir()?" · direction":" · éducateur"):""):"";
+ document.getElementById("periode").textContent=YEAR&&SEMROW?"Semestre "+SEM+", "+YEAR.libelle:"";
+ const nav=[]; if(inApp){nav.push(["eleves","Élèves"]); if(isDir()) nav.push(["relecture","Relecture"]);}
+ if(me&&me.actif&&isDir()&&ui.phase!=="boot") nav.push(["param","Paramétrage"]);
+ const cur=["activites","bulletin","apercu"].includes(ui.view)?"eleves":ui.view;
+ document.getElementById("nav").innerHTML=nav.map(([v,l])=>`<button data-nav="${v}" ${v===cur?'aria-current="page"':""}>${l}</button>`).join("");
+ syncLabel();
+ const err=ui.err?`<p class="err" role="alert">${esc(ui.err)} <button class="btn sm" data-reload="1">Recharger</button></p>`:"";
+ let h;
+ if(ui.phase==="boot") h=`<p class="mute">Chargement…</p>`;
+ else if(ui.phase==="login") h=vLogin();
+ else if(ui.phase==="attente") h=`<section class="card pad"><h1>Compte en attente d’activation</h1><p>Votre compte (${esc(me.email)}) existe, mais la direction ne l’a pas encore activé. Revenez après son accord.</p></section>`;
+ else if(ui.phase==="sansannee") h=isDir()?vParam():`<section class="card pad"><h1>Année scolaire à préparer</h1><p>La direction doit d’abord créer l’année scolaire.</p></section>`;
+ else if(ui.phase==="sansref") h=isDir()?vParam():`<section class="card pad"><h1>Référentiels à charger</h1><p>La direction doit d’abord charger les grilles et les activités.</p></section>`;
+ else{
+  if((ui.view==="relecture"||ui.view==="param")&&!isDir()) ui.view="eleves";
+  if(["activites","bulletin","apercu"].includes(ui.view)&&!pupil(ui.pupil)) ui.view="eleves";
+  h=({eleves:vEleves,activites:vActivites,bulletin:vBulletin,apercu:vApercu,relecture:vRelecture,param:vParam})[ui.view]();
+ }
+ app.innerHTML=err+h;
+}
+function vLogin(){
+ return `<section class="card login"><h1>Connexion</h1><p class="mute" style="margin:4px 0 0">Application réservée à l’équipe de l’école.</p>
+ <form id="flogin"><div class="field"><label for="em">Adresse e-mail</label><input type="email" id="em" autocomplete="username" required></div>
+ <div class="field"><label for="pw">Mot de passe</label><input type="password" id="pw" autocomplete="current-password" required></div>
+ ${ui.note?`<p class="err" role="alert" style="margin-top:12px">${esc(ui.note)}</p>`:""}
+ <div class="row" style="margin-top:16px"><button class="btn pri" type="submit">${ui.busy?"Connexion…":"Se connecter"}</button></div></form></section>`;
+}
+function head(p,title,right){
+ return `<div class="row between end noprint"><div><p class="mute" style="margin:0"><a href="#" data-nav="eleves">Élèves</a> › ${esc(p.n)} · ${p.lv}</p><h1>${title}</h1></div><div class="row">${right}</div></div>
+ <div class="tabs"><button data-view="activites" aria-pressed="${ui.view==="activites"}">Activités</button><button data-view="bulletin" aria-pressed="${ui.view==="bulletin"}">Bulletin</button><button data-view="apercu" aria-pressed="${ui.view==="apercu"}">Aperçu du livret</button></div>`;
+}
+function chipState(pid){const s=STATE[bull(pid).state];return `<span class="chip ${s[1]}">${s[0]}</span>`;}
+
+function vEleves(){
+ const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr><th scope="col">Élève</th><th scope="col">Niveau</th><th scope="col">Activités acquises cette année</th><th scope="col">Bulletin du semestre</th><th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${list.map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all);
+  return `<tr><th scope="row">${esc(p.n)}</th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${all.length?Math.round(100*a/all.length):0}%"></i></div><span>${a} / ${all.length}</span></div></td><td>${chipState(p.id)}</td>
+  <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm" data-open="${p.id}" data-view="activites">Activités</button><button class="btn sm" data-open="${p.id}" data-view="bulletin">Bulletin</button></span></td></tr>`;}).join("")}</tbody></table></div>`;
+ const ambs=isDir()?["6-12","3-6"]:[me.ambiance];
+ const lvls=ambs.flatMap(a=>AMB_LEVELS[a]);
+ let h=`<div><h1>Élèves</h1><p class="mute" style="margin:4px 0 0">${PUPILS.length} élève${PUPILS.length>1?"s":""} · année ${esc(YEAR.libelle)}</p></div>`;
+ if(ui.note) h+=`<p class="msg" role="status">${esc(ui.note)}</p>`;
+ for(const a of ambs){const L=PUPILS.filter(p=>p.amb===a); h+=`<h2>Ambiance ${a}${a==="3-6"?" · maternelle":" · cycles 2 et 3"}</h2>`+(L.length?tbl(L):`<p class="mute">Aucun élève pour l’instant.</p>`);}
+ h+=`<section class="card pad"><h2>Ajouter un élève</h2><form id="feleve" class="grid2" style="margin-top:6px">
+ <div class="field"><label for="ep">Prénom</label><input type="text" id="ep" required maxlength="60"></div>
+ <div class="field"><label for="en">Nom</label><input type="text" id="en" required maxlength="60"></div>
+ <div class="field"><label for="el">Niveau</label><select id="el" class="in">${lvls.map(l=>`<option>${l}</option>`).join("")}</select></div>
+ <button class="btn pri" type="submit">Ajouter</button></form></section>`;
+ return h;
+}
+
+function vActivites(){
+ const p=pupil(ui.pupil), C=byCycle[CYCLE[p.lv]];
+ if(!ui.sub||!C.subs[ui.sub]) ui.sub=Object.keys(C.subs)[0];
+ let side="",last="";
+ for(const k of Object.keys(C.subs)){const [d,s]=k.split("|"); if(d!==last){side+=`<h3>${esc(d)}</h3>`;last=d;}
+  side+=`<button data-sub="${esc(k)}" aria-pressed="${k===ui.sub}"><b style="font-weight:inherit">${esc(s)}</b><span>${countAcq(p,C.subs[k])}/${C.subs[k].length}</span></button>`;}
+ const list=C.subs[ui.sub], lock=locked(p.id);
+ const cards=list.map(a=>{const st=status(p,a);
+  return `<div class="card act ${a.t}"><div class="n">${a.t==="P"?"★ ":""}${esc(a.n)}</div><div class="seg" role="group" aria-label="Niveau">${STAT.map((l,i)=>`<button data-act="${a.id}" data-s="${i}" aria-pressed="${st===i}">${l}</button>`).join("")}</div></div>`;}).join("");
+ return head(p,"Activités Montessori",chipState(p.id))+
+ (lock?`<p class="msg">Le bulletin de ce semestre est ${bull(p.id).state==="v"?"validé":"en relecture"} : la saisie reste possible, mais elle ne modifiera plus ce bulletin.</p>`:"")+
+ `<div class="split"><aside class="card side" aria-label="Rubriques">${side}</aside><section class="list"><div class="row between"><h2>${esc(ui.sub.split("|")[1])}</h2><span class="mute small">${countAcq(p,list)} acquises sur ${list.length} · ★ palier · <i>italique</i> : entraînement</span></div>${cards}</section></div>`;
+}
+
+function lineHtml(p,l,lock){
+ const acts=byCode[l.c]||[], prop=proposal(p,l), st=bull(p.id).pos[l.c], eff=effective(p,l);
+ let trace;
+ if(!l.auto) trace=eff==null?"À renseigner par l’éducateur":"Positionnement direct";
+ else if(st===undefined) trace="Proposé par l’appli";
+ else if(st===prop) trace="Proposition confirmée";
+ else trace=`Modifié (proposé : ${POSLAB[prop]})`;
+ const cnt=l.auto?`${countAcq(p,acts)} / ${acts.length} activités · `:"";
+ const tog=l.auto?`<button class="btn sm" data-tog="${l.c}" aria-expanded="${!!ui.open[l.c]}">${ui.open[l.c]?"Masquer":"Voir"} les activités</button>`:"";
+ const det=l.auto&&ui.open[l.c]?`<div class="det">${acts.map(a=>{const s=status(p,a);return `<div><span>${a.t==="P"?"★ ":""}${esc(a.n)}</span><span class="chip ${s===2?"v":s===1?"r":"w"}">${STAT[s]}</span></div>`;}).join("")}</div>`:"";
+ return `<div class="line"><div class="h"><div class="t"><b>${esc(l.el)}</b><div class="small mute">${cnt}${trace}</div></div>${tog}
+ <div class="pos" role="group" aria-label="Position">${POS.map(([v,lab,full])=>`<button data-pos="${l.c}" data-v="${v}" aria-label="${full}" title="${full}" aria-pressed="${eff===v}" ${lock?"disabled":""}>${lab}</button>`).join("")}</div></div>${det}</div>`;
+}
+function vBulletin(){
+ const p=pupil(ui.pupil), cy=CYCLE[p.lv], D=discs(cy).concat(["Appréciation générale"]), b=bull(p.id), lock=locked(p.id);
+ if(!ui.disc||!D.includes(ui.disc)) ui.disc=D[0];
+ const miss=missing(p);
+ const tabs=D.map(d=>{const n=miss.filter(l=>l.disc===d).length;return `<button data-disc="${esc(d)}" aria-pressed="${d===ui.disc}">${esc(d)}${n?` <span class="todo">· ${n} à renseigner</span>`:""}</button>`;}).join("");
+ let body;
+ if(ui.disc==="Appréciation générale"){
+  body=`<section class="card pad"><label for="ag"><h2>Appréciation générale</h2></label><textarea id="ag" rows="4" data-app="__gen" ${lock?"disabled":""}>${esc(b.app.__gen||"")}</textarea>
+  <label for="age"><h2 style="margin-top:14px">General comment (English)</h2></label><textarea id="age" rows="3" data-app="__gen_en" ${lock?"disabled":""}>${esc(b.app.__gen_en||"")}</textarea></section>`;
+ }else{
+  const lines=DATA.grid[cy].filter(l=>l.disc===ui.disc); let h="",dom=null;
+  for(const l of lines){ if(l.dom!==dom){ if(dom!==null) h+="</section>"; dom=l.dom; h+=`<section class="card"><div class="pad"><h2>${esc(dom)}</h2></div>`;} h+=lineHtml(p,l,lock);} h+="</section>";
+  const isEn=ui.disc.startsWith("Anglais");
+  body=h+`<section class="card pad"><label for="ap"><h2>${isEn?"Teacher’s comment (en anglais)":"Appréciation · "+esc(ui.disc)}</h2></label><textarea id="ap" rows="3" data-app="${esc(ui.disc)}" ${lock?"disabled":""}>${esc(b.app[ui.disc]||"")}</textarea>
+  <div class="row" style="margin-top:8px"><button class="btn sm" data-suggest="1" ${lock?"disabled":""}>Proposer un texte à partir des acquis</button><span class="mute small">Le texte reste entièrement modifiable.</span></div></section>`;
+ }
+ const action=b.state==="b"?`<button class="btn pri" data-send="1">Envoyer en relecture</button>`:
+  (isDir()&&b.state==="r"?`<button class="btn pri" data-nav="relecture">Aller à la relecture</button>`:"");
+ return head(p,"Bulletin du semestre "+SEM,chipState(p.id)+action)+
+ (ui.note?`<p class="msg" role="status">${esc(ui.note)}</p>`:"")+
+ (b.state==="b"&&b.comment?`<p class="msg"><b>Commentaire de la direction :</b> ${esc(b.comment)}</p>`:"")+
+ (lock?`<p class="msg">Bulletin ${b.state==="v"?"validé et verrouillé":"en relecture"} : il n’est plus modifiable${isDir()?" tant qu’il n’est pas renvoyé ou rouvert depuis la relecture":" par l’éducateur"}.</p>`:"")+
+ `<div class="tabs">${tabs}</div><p class="mute small" style="margin:0">NA non atteints · PA partiellement atteints · A atteints · D dépassés · → prévu plus tard dans le cycle · ○ non évalué ce semestre</p>${body}`;
+}
+
+function pill(v){return v==null?"":`<span class="pill c${v}">${POSLAB[v]}</span>`;}
+function sheet(p){
+ const cy=CYCLE[p.lv], L=LEVELS[cy], cur=L.indexOf(p.lv)*2+(SEM-1), b=bull(p.id), hist=store.hist[p.id]||{};
+ let h=`<div class="sheet"><div class="hd"><div><h1 style="font-size:22px">Livret scolaire · ${CYNAME[cy]}</h1><div class="mute">École Montessori Bilingue d’Andrésy</div></div><div style="text-align:right"><b>${p.lv} · semestre ${SEM}</b><div class="mute">Année scolaire ${esc(YEAR.libelle)}</div></div></div>
+ <p style="margin:10px 0 0"><b>Élève :</b> ${esc(p.n)} · <b>Classe :</b> Ambiance ${p.amb}</p>
+ <div class="lg"><span><span class="pill c1">NA</span> Non atteints</span><span><span class="pill c2">PA</span> Partiellement atteints</span><span><span class="pill c3">A</span> Atteints</span><span><span class="pill c4">D</span> Dépassés</span><span>→ Prévu plus tard dans le cycle</span><span>○ Non évalué ce semestre</span></div>`;
+ for(const d of discs(cy)){
+  h+=`<h2>${esc(d)}</h2><div class="wrap"><table><thead><tr><th scope="col" rowspan="2">Éléments évalués</th>${L.map((lv,i)=>`<th scope="col" colspan="2" class="${Math.floor(cur/2)===i?"now":""}">${lv}</th>`).join("")}<th scope="col" rowspan="2">Activités acquises cette année</th></tr><tr>${L.map((lv,i)=>[1,2].map(s=>`<th scope="col" class="p ${cur===i*2+s-1?"now":""}">S${s}</th>`).join("")).join("")}</tr></thead><tbody>`;
+  let dom="";
+  for(const l of DATA.grid[cy].filter(x=>x.disc===d)){
+   if(l.dom!==dom&&l.dom!==d){dom=l.dom;h+=`<tr class="dom"><td colspan="${L.length*2+2}">${esc(dom)}</td></tr>`;}
+   let cells="";
+   for(let k=0;k<L.length*2;k++){
+    if(k===cur) cells+=`<td class="p now">${pill(effective(p,l))}</td>`;
+    else if(k<cur&&hist[k]&&hist[k][l.c]!=null) cells+=`<td class="p">${pill(hist[k][l.c])}</td>`;
+    else cells+=`<td class="p fut"></td>`;
+   }
+   const acts=byCode[l.c]||[];
+   h+=`<tr><td>${esc(l.el)}</td>${cells}<td class="m">${l.auto?countAcq(p,acts)+" / "+acts.length:""}</td></tr>`;
+  }
+  h+=`</tbody></table></div><div class="ap"><b>${d.startsWith("Anglais")?"Teacher’s comment":"Appréciation"}</b><div>${esc(b.app[d]||"")}</div></div>`;
+ }
+ h+=`<h2>Appréciation générale</h2><div class="ap"><div>${esc(b.app.__gen||"")}</div><div style="margin-top:6px">${esc(b.app.__gen_en||"")}</div></div></div>`;
+ return h;
+}
+function vApercu(){
+ const p=pupil(ui.pupil), st=bull(p.id).state;
+ return head(p,"Aperçu du livret",chipState(p.id)+`<button class="btn" data-print="1">Imprimer ou enregistrer en PDF</button>`)+
+ `<p class="mute small noprint" style="margin:0">Ce que les parents recevront. L’origine des positions n’y figure pas.${st!=="v"?" Ce bulletin n’est pas encore validé : le PDF définitif se tire après validation.":""}</p>`+sheet(p);
+}
+
+function vRelecture(){
+ const PL=PUPILS.filter(p=>p.amb===ui.amb), n={b:0,r:0,v:0}; PL.forEach(p=>n[bull(p.id).state]++);
+ const rows=PL.map(p=>{const b=bull(p.id);
+  const act=b.state==="r"?`<button class="btn sm" data-open="${p.id}" data-view="apercu">Relire</button><button class="btn sm pri" data-valid="${p.id}">Valider et verrouiller</button><button class="btn sm" data-back="${p.id}">Renvoyer</button>`
+   :b.state==="v"?`<button class="btn sm" data-open="${p.id}" data-view="apercu">Voir le livret</button><button class="btn sm" data-reopen="${p.id}">Rouvrir</button>`:`<span class="mute small">En cours de rédaction</span>`;
+  return `<tr><th scope="row">${esc(p.n)}</th><td>${p.lv}</td><td>${chipState(p.id)}</td><td><span class="row" style="justify-content:flex-end">${act}</span></td></tr>`;}).join("");
+ return `<div class="row between end"><div><h1>Relecture par la direction</h1><p class="mute" style="margin:4px 0 0">Votre ambiance est affichée par défaut.</p></div>
+ <div class="seg" role="group" aria-label="Ambiance"><button aria-pressed="${ui.amb==="6-12"}" data-amb="6-12">Ambiance 6-12</button><button aria-pressed="${ui.amb==="3-6"}" data-amb="3-6">Ambiance 3-6</button></div></div>
+ <div class="row"><div class="card tile" style="background:#fff6dc"><b>${n.r}</b>à relire</div><div class="card tile" style="background:#e3f3f8"><b>${n.v}</b>validés et verrouillés</div><div class="card tile"><b>${n.b}</b>en brouillon</div></div>
+ ${ui.note?`<p class="msg" role="status">${esc(ui.note)}</p>`:""}
+ <div class="card wrap"><table style="min-width:720px"><thead><tr><th scope="col">Élève</th><th scope="col">Niveau</th><th scope="col">État</th><th scope="col"><span class="small">Actions</span></th></tr></thead><tbody>${rows||`<tr><td colspan="4" class="mute">Aucun élève dans cette ambiance.</td></tr>`}</tbody></table></div>
+ <section class="card pad"><label for="com"><h2>Commentaire en cas de renvoi à l’éducateur</h2></label><textarea id="com" rows="2" placeholder="Facultatif : ce qu’il faut revoir avant validation"></textarea>
+ <p class="mute small" style="margin:8px 0 0">Un bulletin validé se tire en PDF depuis « Voir le livret », puis « Imprimer ou enregistrer en PDF ».</p></section>`;
+}
+
+function vParam(){
+ let h=`<div><h1>Paramétrage</h1><p class="mute" style="margin:4px 0 0">Réservé à la direction</p></div>`;
+ if(ui.note) h+=`<p class="msg" role="status">${esc(ui.note)}</p>`;
+ /* année et semestres */
+ if(!YEAR||!SEMROW){
+  h+=`<section class="card pad"><h2>Année scolaire</h2><p>Aucune année scolaire en cours. Créez-la pour commencer : elle contiendra deux semestres, dont les dates se règlent ensuite ici.</p>
+  <form id="fannee" class="grid2"><div class="field"><label for="al">Libellé</label><input type="text" id="al" value="2026-2027" required pattern="[0-9]{4}-[0-9]{4}"></div><button class="btn pri" type="submit">Créer l’année</button></form></section>`;
+  return h;
+ }
+ h+=`<section class="card pad"><h2>Année ${esc(YEAR.libelle)} · semestres</h2><div class="wrap" style="margin-top:8px"><table style="min-width:620px"><thead><tr><th scope="col">Semestre</th><th scope="col">Début</th><th scope="col">Fin</th><th scope="col">Remise aux parents</th><th scope="col">État</th></tr></thead><tbody>${
+  SEMS.map(s=>`<tr><th scope="row">S${s.numero}</th>${["debut","fin","remise"].map(f=>`<td><input type="date" data-sem="${s.id}" data-f="${f}" value="${esc(s[f]||"")}" aria-label="${f} du semestre ${s.numero}"></td>`).join("")}<td>${s.cloture?"Clôturé":s.id===SEMROW.id?"En cours":"À venir"}</td></tr>`).join("")}</tbody></table></div>
+  ${SEM===1&&!SEMROW.cloture?(ui.confirmClose?`<p class="msg" style="margin-top:10px">Clôturer le semestre 1 fait passer toute l’appli au semestre 2 : de nouveaux bulletins en brouillon sont créés, ceux du semestre 1 restent consultables dans le livret. <button class="btn sm pri" data-closesem="yes">Confirmer la clôture</button> <button class="btn sm" data-closesem="no">Annuler</button></p>`:`<div class="row" style="margin-top:10px"><button class="btn" data-closesem="ask">Clôturer le semestre 1</button></div>`):""}</section>`;
+ /* référentiels */
+ const nl=DATA.grid.C1.length+DATA.grid.C2.length+DATA.grid.C3.length;
+ h+=`<section class="card pad"><h2>Grilles et activités Montessori</h2><p style="margin:6px 0">${nl?`${nl} lignes de bulletin et ${DATA.acts.length} activités sont chargées.`:"Rien n’est encore chargé."} Le chargement reprend le classeur de référence (175 lignes, 1 546 activités et leurs rattachements) ; le relancer met à jour sans effacer les saisies.</p>
+ <div class="row"><button class="btn ${nl?"":"pri"}" data-import="1" ${ui.busy?"disabled":""}>${nl?"Recharger les référentiels":"Charger les référentiels"}</button><span class="mute small" role="status">${esc(ui.busy)}</span></div></section>`;
+ /* utilisateurs */
+ h+=`<section class="card pad"><h2>Utilisateurs</h2><p class="mute small" style="margin:4px 0 8px">Un compte créé dans Supabase apparaît ici désactivé : donnez-lui un nom, un rôle et une ambiance, puis activez-le. Un départ se traite en désactivant le compte.</p><div class="wrap"><table style="min-width:680px"><thead><tr><th scope="col">Nom affiché</th><th scope="col">Rôle</th><th scope="col">Ambiance</th><th scope="col">Actif</th></tr></thead><tbody>${
+  PROFILS.map(u=>{const self=u.id===me.id;return `<tr><td><input type="text" data-user="${u.id}" data-f="nom" value="${esc(u.nom)}" maxlength="80" aria-label="Nom affiché"></td>
+  <td><select class="in" data-user="${u.id}" data-f="role" ${self?"disabled":""} aria-label="Rôle"><option value="educateur" ${u.role==="educateur"?"selected":""}>Éducateur</option><option value="direction" ${u.role==="direction"?"selected":""}>Direction</option></select></td>
+  <td><select class="in" data-user="${u.id}" data-f="ambiance" aria-label="Ambiance"><option ${u.ambiance==="6-12"?"selected":""}>6-12</option><option ${u.ambiance==="3-6"?"selected":""}>3-6</option></select></td>
+  <td><input type="checkbox" data-user="${u.id}" data-f="actif" ${u.actif?"checked":""} ${self?"disabled":""} aria-label="Compte actif" style="width:22px;height:22px">${self?` <span class="mute small">vous</span>`:""}</td></tr>`;}).join("")}</tbody></table></div></section>`;
+ /* seuils */
+ if(nl){
+  const tb=lvls=>`<div class="wrap"><table style="min-width:620px"><thead><tr><th scope="col">Niveau</th><th scope="col">Semestre</th><th scope="col">Partiellement atteints dès</th><th scope="col">Atteints dès</th><th scope="col">Dépassés dès</th></tr></thead><tbody>${
+   lvls.map(lv=>[1,2].map(s=>`<tr><th scope="row">${lv}</th><td>S${s}${s===SEM?" · en cours":""}</td>${[0,1,2].map(i=>`<td><input type="number" min="0" max="100" data-seuil="${lv}-${s}" data-i="${i}" value="${seuil(lv,s)[i]}" aria-label="Seuil en pourcentage"> %</td>`).join("")}</tr>`).join("")).join("")}</tbody></table></div>`;
+  h+=`<section class="card pad"><h2>Seuils de proposition</h2><p style="margin:6px 0 0">Pour chaque ligne, l’appli calcule la part d’activités acquises depuis la rentrée parmi celles du cycle, puis la compare aux seuils du niveau et du semestre de l’élève. Une modification s’applique tout de suite aux bulletins en brouillon ; les bulletins en relecture ou validés ne changent pas.</p></section>
+  <section class="card pad"><h2 style="margin-bottom:10px">Cycle 1 · maternelle</h2>${tb(LEVELS.C1)}</section>
+  <section class="card pad"><h2 style="margin-bottom:10px">Cycle 2</h2>${tb(LEVELS.C2)}</section>
+  <section class="card pad"><h2 style="margin-bottom:10px">Cycle 3</h2>${tb(LEVELS.C3)}</section>`;
+ }
+ return h;
+}
+
+/* texte proposé à partir des positions de la discipline */
+function suggest(p,disc){
+ const lines=DATA.grid[CYCLE[p.lv]].filter(l=>l.disc===disc), first=p.prenom;
+ const short=l=>{const t=l.el.split(/[:;(]/)[0].trim();return t.charAt(0).toLowerCase()+t.slice(1);};
+ const g={hi:[],mid:[],lo:[]};
+ for(const l of lines){const e=effective(p,l); if(e===4||e===3) g.hi.push(l); else if(e===2) g.mid.push(l); else if(e===1) g.lo.push(l);}
+ if(disc.startsWith("Anglais")){
+  const en=l=>(CYCLE[p.lv]==="C1"?EN1:EN)[l.c.slice(3)]||"English"; let t=[];
+  if(g.hi.length) t.push(`${first} is doing well in ${g.hi.slice(0,3).map(en).join(", ")}.`);
+  if(g.mid.length) t.push(`Still developing: ${g.mid.slice(0,3).map(en).join(", ")}.`);
+  if(g.lo.length) t.push(`Needs more support with ${g.lo.slice(0,2).map(en).join(", ")}.`);
+  return t.join(" ")||`${first} takes part in the English sessions.`;
+ }
+ let t=[];
+ if(g.hi.length) t.push(`${first} réussit bien dans les domaines suivants : ${g.hi.slice(0,3).map(short).join(" ; ")}.`);
+ if(g.mid.length) t.push(`En cours d’acquisition : ${g.mid.slice(0,3).map(short).join(" ; ")}.`);
+ if(g.lo.length) t.push(`À travailler en priorité : ${g.lo.slice(0,2).map(short).join(" ; ")}.`);
+ return t.join(" ")||"Les éléments de cette discipline n’ont pas encore été évalués ce semestre.";
+}
+
+/* ---------- actions asynchrones ---------- */
+async function guard(fn){
+ try{await fn();}catch(e){ui.err="L’opération n’a pas abouti : "+(e&&e.message?e.message:"erreur inconnue")+".";ui.busy="";}
+ render();
+}
+async function start(){
+ ui.phase="boot";ui.err="";render();
+ const {data}=await sb.auth.getSession();
+ if(!data.session){me=null;ui.phase="login";render();return;}
+ await guard(loadAll);
+}
+async function importRef(){
+ const d=await (await fetch("referentiels.json")).json();
+ const lignes=[], acts=[], liens=[]; let o=0;
+ for(const cy of ["C1","C2","C3"]) for(const l of d.grid[cy]) lignes.push({code:l.c,cycle:cy,discipline:l.disc,domaine:l.dom,libelle:l.el,auto:!!l.auto,ordre:o++});
+ d.acts.forEach((a,i)=>{acts.push({id:a.id,cycle:a.cy,domaine:a.d,rubrique:a.sub,ordre:i,nom:a.n,type:a.t});
+  for(const c of [a.c1,a.c2,a.c3]) if(c) liens.push({activite_id:a.id,ligne_code:c});});
+ const step=async(label,table,rows,conflict)=>{for(let i=0;i<rows.length;i+=400){ui.busy=`${label} : ${Math.min(i+400,rows.length)} / ${rows.length}`;render();await run(sb.from(table).upsert(rows.slice(i,i+400),{onConflict:conflict}));}};
+ await step("Lignes de bulletin","lignes",lignes,"code");
+ await step("Activités","activites",acts,"id");
+ await step("Rattachements","activite_lignes",liens,"activite_id,ligne_code");
+ if(!Object.keys(store.seuils).length){
+  const rows=Object.entries(DEFAULT_SEUILS).map(([k,v])=>{const [niveau,s]=k.split("-");return {niveau,semestre:+s,partiel:v[0],atteint:v[1],depasse:v[2]};});
+  await step("Seuils","seuils",rows,"niveau,semestre");
+ }
+ ui.busy="";ui.note=`Référentiels chargés : ${lignes.length} lignes, ${acts.length} activités, ${liens.length} rattachements.`;
+ await loadAll(); ui.view="param";
+}
+async function createYear(lib){
+ const y=(await run(sb.from("annees").insert({libelle:lib,courante:true}).select()))[0];
+ await run(sb.from("semestres").insert([{annee_id:y.id,numero:1},{annee_id:y.id,numero:2}]));
+ ui.note=`Année ${lib} créée avec ses deux semestres.`;
+ await loadAll(); ui.view="param";
+}
+async function addPupil(prenom,nom,lv){
+ const e=(await run(sb.from("eleves").insert({prenom,nom,ambiance:AMB_OF(lv)}).select()))[0];
+ await run(sb.from("inscriptions").insert({eleve_id:e.id,annee_id:YEAR.id,niveau:lv}));
+ const b=(await run(sb.from("bulletins").insert({eleve_id:e.id,semestre_id:SEMROW.id}).select()))[0];
+ PUPILS.push({id:e.id,prenom,nom,n:prenom+" "+nom,lv,amb:e.ambiance});
+ PUPILS.sort((a,b)=>a.nom.localeCompare(b.nom,"fr")||a.prenom.localeCompare(b.prenom,"fr"));
+ store.bull[e.id]={id:b.id,pos:{},app:{},state:"b",comment:""};
+ ui.note=`${prenom} ${nom} ajouté en ${lv}.`;
+}
+async function closeSem(){
+ await run(sb.from("semestres").update({cloture:true}).eq("id",SEMROW.id));
+ ui.confirmClose=false;ui.note="Semestre 1 clôturé : l’appli est passée au semestre 2.";
+ await loadAll(); ui.view="param";
+}
+
+/* ---------- événements ---------- */
+document.addEventListener("click",e=>{
+ const t=e.target.closest("button,a"); if(!t) return; const d=t.dataset; let keepNote=false;
+ if(t.id==="sortir"){sb.auth.signOut().then(()=>{me=null;YEAR=null;SEMROW=null;PUPILS=[];ui.phase="login";ui.note="";ui.err="";render();});return;}
+ if(d.reload){location.reload();return;}
+ if(d.print){window.print();return;}
+ if(d.import){ui.busy="Lecture du classeur…";ui.note="";render();guard(importRef);return;}
+ if(d.closesem){ if(d.closesem==="yes"){guard(closeSem);return;} ui.confirmClose=d.closesem==="ask"; render(); return; }
+ if(d.nav){e.preventDefault();ui.view=d.nav;}
+ else if(d.open){ui.pupil=d.open;ui.view=d.view;ui.open={};}
+ else if(d.view){ui.view=d.view;}
+ else if(d.sub){ui.sub=d.sub;}
+ else if(d.act){const p=pupil(ui.pupil);setStatus(p,DATA.acts.find(a=>a.id===d.act),+d.s);}
+ else if(d.disc){ui.disc=d.disc;}
+ else if(d.tog){ui.open[d.tog]=!ui.open[d.tog];}
+ else if(d.pos){const p=pupil(ui.pupil); if(locked(p.id)) return; setPos(p,DATA.grid[CYCLE[p.lv]].find(l=>l.c===d.pos),val(d.v));}
+ else if(d.suggest){const p=pupil(ui.pupil); if(locked(p.id)) return; setApp(p.id,ui.disc,suggest(p,ui.disc));}
+ else if(d.send){const p=pupil(ui.pupil),m=missing(p);
+  if(m.length){ui.note=`Il reste ${m.length} ligne${m.length>1?"s":""} à renseigner avant l’envoi en relecture (onglets signalés).`;keepNote=true;}
+  else{sendToReview(p);ui.note="Bulletin envoyé en relecture.";keepNote=true;}}
+ else if(d.valid&&isDir()){setState(d.valid,"v","");ui.note=`Bulletin de ${pupil(d.valid).n} validé et verrouillé.`;keepNote=true;}
+ else if(d.back&&isDir()){const c=document.getElementById("com");setState(d.back,"b",c?c.value.trim():"");ui.note=`Bulletin de ${pupil(d.back).n} renvoyé à l’éducateur.`;keepNote=true;}
+ else if(d.reopen&&isDir()){setState(d.reopen,"b","");ui.note=`Bulletin de ${pupil(d.reopen).n} rouvert.`;keepNote=true;}
+ else if(d.amb){ui.amb=d.amb;}
+ else return;
+ if(!keepNote) ui.note="";
+ const y=window.scrollY, same=!(d.nav||d.open||d.view); render(); if(same) window.scrollTo(0,y); else window.scrollTo(0,0);
+});
+document.addEventListener("input",e=>{
+ const d=e.target.dataset;
+ if(d.app!==undefined&&ui.pupil&&!locked(ui.pupil)) setApp(ui.pupil,d.app,e.target.value);
+});
+document.addEventListener("change",e=>{
+ const t=e.target, d=t.dataset;
+ if(d.seuil&&isDir()){
+  const [lv,s]=d.seuil.split("-"), cur=seuil(lv,+s).slice(), v=Math.max(0,Math.min(100,Math.round(+t.value||0)));
+  cur[+d.i]=v; store.seuils[d.seuil]=cur; t.value=v;
+  push(()=>run(sb.from("seuils").upsert({niveau:lv,semestre:+s,partiel:cur[0],atteint:cur[1],depasse:cur[2]},{onConflict:"niveau,semestre"})));
+ }else if(d.sem&&isDir()){
+  const s=SEMS.find(x=>x.id===d.sem); s[d.f]=t.value||null;
+  push(()=>run(sb.from("semestres").update({[d.f]:t.value||null}).eq("id",s.id)));
+ }else if(d.user&&isDir()){
+  const u=PROFILS.find(x=>x.id===d.user), v=d.f==="actif"?t.checked:t.value.trim();
+  if(d.f==="nom"&&!v){t.value=u.nom;return;}
+  u[d.f]=v; if(u.id===me.id) me[d.f]=v;
+  push(()=>run(sb.from("profils").update({[d.f]:v}).eq("id",u.id)));
+  if(u.id===me.id) render();
+ }
+});
+document.addEventListener("submit",e=>{
+ e.preventDefault(); const f=e.target;
+ if(f.id==="flogin"){
+  const email=f.querySelector("#em").value.trim(), password=f.querySelector("#pw").value;
+  ui.busy="1";ui.note="";
+  sb.auth.signInWithPassword({email,password}).then(({error})=>{ui.busy="";
+   if(error){ui.note="Connexion refusée : vérifiez l’adresse et le mot de passe.";render();const em=document.getElementById("em");if(em) em.value=email;}
+   else{ui.note="";start();}});
+ }else if(f.id==="fannee"){guard(()=>createYear(f.querySelector("#al").value.trim()));}
+ else if(f.id==="feleve"){
+  const prenom=f.querySelector("#ep").value.trim(), nom=f.querySelector("#en").value.trim(), lv=f.querySelector("#el").value;
+  if(prenom&&nom&&CYCLE[lv]) guard(()=>addPupil(prenom,nom,lv));
+ }
+});
+window.addEventListener("beforeunload",e=>{if(pending||Object.keys(appTimers).length){e.preventDefault();e.returnValue="";}});
+
+start();

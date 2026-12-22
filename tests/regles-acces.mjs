@@ -4,7 +4,7 @@ const db = new PGlite();
 // Substitut minimal de l'environnement Supabase
 await db.exec(`
 create schema auth;
-create table auth.users (id uuid primary key);
+create table auth.users (id uuid primary key, email text);
 create role authenticated nologin; create role anon nologin;
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
 grant usage on schema auth to authenticated;
@@ -13,8 +13,10 @@ await db.exec(fs.readFileSync(new URL('../supabase/schema.sql', import.meta.url)
 console.log('schéma appliqué');
 const U={dir:'00000000-0000-0000-0000-000000000001', e612:'00000000-0000-0000-0000-000000000002', e36:'00000000-0000-0000-0000-000000000003', inconnu:'00000000-0000-0000-0000-000000000009'};
 await db.exec(`
-insert into auth.users values ('${U.dir}'),('${U.e612}'),('${U.e36}'),('${U.inconnu}');
-insert into profils values ('${U.dir}','Direction','direction','6-12'),('${U.e612}','Educ 6-12','educateur','6-12'),('${U.e36}','Educ 3-6','educateur','3-6');
+insert into auth.users values ('${U.dir}','dir@x.fr'),('${U.e612}','a@x.fr'),('${U.e36}','b@x.fr'),('${U.inconnu}','c@x.fr');
+update profils set nom='Direction', role='direction', actif=true where id='${U.dir}';
+update profils set actif=true where id='${U.e612}';
+update profils set ambiance='3-6', actif=true where id='${U.e36}';
 insert into eleves (id,nom,prenom,ambiance) values ('10000000-0000-0000-0000-000000000001','EXEMPLE','Camille','6-12'),('10000000-0000-0000-0000-000000000002','EXEMPLE','Léa','3-6');
 insert into annees (id,libelle,courante) values ('20000000-0000-0000-0000-000000000001','2026-2027',true);
 insert into semestres (id,annee_id,numero) values ('30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001',1);
@@ -44,4 +46,22 @@ r=await as(U.e612,`update profils set role='direction' where id='${U.e612}'`); c
 r=await as(U.e612,`insert into eleves (nom,prenom,ambiance) values ('X','Y','3-6')`); check('éduc ne crée pas un élève hors de son ambiance', !!r.err, r);
 r=await as(U.e612,`insert into statuts (eleve_id,activite_id,annee_id,statut) values ('10000000-0000-0000-0000-000000000002','A1','20000000-0000-0000-0000-000000000001',2)`); check('éduc 6-12 ne note pas un élève 3-6', !!r.err, r);
 await db.exec(`set role anon;`); try{ await db.query('select * from eleves'); check('visiteur anonyme bloqué', false); }catch(e){ check('visiteur anonyme bloqué', true);} await db.exec('reset role');
+
+// parcours réels de l'appli
+r=await as(U.inconnu,`select nom, actif from profils`); check('nouveau compte : profil créé désactivé, visible de lui seul', r.rows?.length===1 && r.rows[0].actif===false && r.rows[0].nom==='c@x.fr', r);
+r=await as(U.e36,`insert into eleves (nom,prenom,ambiance) values ('TEST','Nina','3-6') returning id`); check('éduc ajoute un élève de son ambiance (avec retour)', r.rows?.length===1, r);
+const nid=r.rows?.[0]?.id;
+r=await as(U.e36,`insert into inscriptions values ('${nid}','20000000-0000-0000-0000-000000000001','GS')`); check('éduc inscrit son élève', !r.err, r);
+r=await as(U.e36,`insert into bulletins (eleve_id,semestre_id) values ('${nid}','30000000-0000-0000-0000-000000000001') returning id`); check('éduc crée le bulletin (avec retour)', r.rows?.length===1, r);
+const nb=r.rows?.[0]?.id;
+r=await as(U.e36,`insert into positions values ('${nb}','C2-FR-LEC-1','2',null) on conflict (bulletin_id,ligne_code) do update set valeur=excluded.valeur, proposee=excluded.proposee`); check('éduc enregistre une position (upsert)', !r.err, r);
+r=await as(U.e36,`insert into positions values ('${nb}','C2-FR-LEC-1','3','2') on conflict (bulletin_id,ligne_code) do update set valeur=excluded.valeur, proposee=excluded.proposee`); check('éduc modifie la position (upsert)', !r.err, r);
+r=await as(U.e36,`insert into appreciations values ('${nb}','__gen','Bien') on conflict (bulletin_id,cle) do update set texte=excluded.texte`); check('éduc enregistre une appréciation', !r.err, r);
+await db.exec(`insert into activites (id,cycle,domaine,rubrique,ordre,nom) values ('M1','C1','d','r',1,'n')`);
+r=await as(U.e36,`insert into statuts (eleve_id,activite_id,annee_id,statut,modifie_par) values ('${nid}','M1','20000000-0000-0000-0000-000000000001',2,'${U.e36}') on conflict (eleve_id,activite_id,annee_id) do update set statut=excluded.statut`); check('éduc enregistre un statut d’activité', !r.err, r);
+r=await as(U.e36,`insert into lignes values ('X','C1','d','d','l',false,9) on conflict (code) do update set libelle=excluded.libelle`); check('éduc ne peut pas charger les référentiels', !!r.err, r);
+r=await as(U.dir,`insert into lignes values ('X','C1','d','d','l',false,9) on conflict (code) do update set libelle=excluded.libelle`); check('direction charge les référentiels', !r.err, r);
+r=await as(U.dir,`update profils set actif=true, nom='Nouvelle', ambiance='3-6' where id='${U.inconnu}'`); check('direction active un compte', r.n===1, r);
+r=await as(U.dir,`update semestres set cloture=true where id='30000000-0000-0000-0000-000000000001'`); check('direction clôture un semestre', r.n===1, r);
+r=await as(U.e612,`update semestres set cloture=false where id='30000000-0000-0000-0000-000000000001'`); check('éduc ne peut pas toucher aux semestres', r.n===0||!!r.err, r);
 console.log(`\n${ok} vérifications réussies, ${ko} en échec`);
