@@ -1,6 +1,6 @@
 // Faux client Supabase en mémoire, pour tester les écrans sans réseau
 (function(){
- const T=window.__T={profils:[],annees:[],semestres:[],lignes:[],activites:[],activite_lignes:[],seuils:[],eleves:[],inscriptions:[],bulletins:[],positions:[],appreciations:[],statuts:[]};
+ const T=window.__T={profils:[],annees:[],semestres:[],lignes:[],activites:[],activite_lignes:[],seuils:[],eleves:[],inscriptions:[],bulletins:[],positions:[],appreciations:[],statuts:[],plans:[],plan_activites:[]};
  const USERS=window.__USERS; let session=null, n=0; window.__calls=[];
  const uid=()=>"id-"+(++n);
  function Q(table){this.t=table;this.f=[];this.op="select";}
@@ -20,7 +20,7 @@
    if(this.o) d=d.slice().sort((a,b)=>{for(const k of this.o){if(a[k]<b[k])return -1;if(a[k]>b[k])return 1;}return 0;});
    if(this.r) d=d.slice(this.r[0],this.r[1]+1);
    return {data:this.single?(d[0]||null):JSON.parse(JSON.stringify(d)),error:null};}
-  if(this.op==="insert"){const out=this.rows.map(r=>{const x=Object.assign({},r);if(!("id" in x)&&["eleves","annees","semestres","bulletins"].includes(this.t))x.id=uid();
+  if(this.op==="insert"){const out=this.rows.map(r=>{const x=Object.assign({},r);if(!("id" in x)&&["eleves","annees","semestres","bulletins","plans"].includes(this.t))x.id=uid();
     if(this.t==="bulletins"){x.etat=x.etat||"brouillon";} if(this.t==="eleves")x.actif=true; if(this.t==="activites"&&!("archivee" in x))x.archivee=false; if(this.t==="semestres")x.cloture=false; tab.push(x);return x;});return {data:JSON.parse(JSON.stringify(out)),error:null};}
   if(this.op==="upsert"){for(const r of this.rows){const i=tab.findIndex(x=>this.keys.every(k=>x[k]===r[k]));if(i>=0)Object.assign(tab[i],r);else tab.push(Object.assign({},r));}return {data:null,error:null};}
   if(this.op==="delete"){const keep=tab.filter(r=>!this.f.every(f=>f(r)));tab.length=0;tab.push(...keep);return {data:null,error:null};}

@@ -25,9 +25,9 @@ let me=null;            // {id,nom,role,ambiance,actif,email}
 let YEAR=null, SEMS=[], SEMROW=null, SEM=1;
 let PUPILS=[], RETIRES=[]; // {id,n,prenom,nom,lv,amb}
 let DATA={grid:{C1:[],C2:[],C3:[]},acts:[]}, byCycle={}, byCode={};
-let store={status:{},bull:{},seuils:{},hist:{}};
+let store={status:{},bull:{},seuils:{},hist:{},plans:{}};
 let PROFILS=[], ALLACTS=[], MAXORDRE=0;
-const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:"",edit:null,confirmRetire:false,ptab:"annee",acy:"C2",asub:null,aedit:null};
+const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:"",edit:null,confirmRetire:false,ptab:"annee",acy:"C2",asub:null,aedit:null,plan:null,psub:null,pall:false,pdel:false,gamb:null,gdate:null};
 const isDir=()=>me&&me.role==="direction";
 
 /* ---------- outils ---------- */
@@ -177,6 +177,9 @@ async function loadPupils(years,allSems){
  const [eleves,insc,bulls,pos,apps,stats]=await Promise.all([
   all("eleves",["nom","prenom","id"]), all("inscriptions",["eleve_id","annee_id"]), all("bulletins",["id"]),
   all("positions",["bulletin_id","ligne_code"]), all("appreciations",["bulletin_id","cle"]), all("statuts",["eleve_id","activite_id"],q=>q.eq("annee_id",YEAR.id))]);
+ const [plans,pacts]=await Promise.all([all("plans",["debut","id"]),all("plan_activites",["plan_id","ordre","activite_id"])]);
+ const pa={}; for(const x of pacts) (pa[x.plan_id]||(pa[x.plan_id]=[])).push(x.activite_id);
+ store.plans={}; for(const pl of plans) (store.plans[pl.eleve_id]||(store.plans[pl.eleve_id]=[])).push({id:pl.id,debut:pl.debut,fin:pl.fin,acts:pa[pl.id]||[]});
  const lvOf={}; for(const i of insc) lvOf[i.eleve_id+"|"+i.annee_id]=i.niveau;
  RETIRES=eleves.filter(e=>!e.actif).map(e=>({id:e.id,n:e.prenom+" "+e.nom,amb:e.ambiance}));
  PUPILS=eleves.filter(e=>e.actif&&lvOf[e.id+"|"+YEAR.id]).map(e=>({id:e.id,prenom:e.prenom,nom:e.nom,n:e.prenom+" "+e.nom,lv:lvOf[e.id+"|"+YEAR.id],amb:e.ambiance,photo:e.photo||null}));
@@ -209,7 +212,7 @@ function render(){
  document.getElementById("periode").textContent=YEAR&&SEMROW?"Semestre "+SEM+", "+YEAR.libelle:"";
  const nav=[]; if(inApp){nav.push(["eleves","Élèves"]); if(isDir()) nav.push(["relecture","Relecture"]);}
  if(me&&me.actif&&isDir()&&ui.phase!=="boot") nav.push(["param","Paramétrage"]);
- const cur=["activites","bulletin","apercu"].includes(ui.view)?"eleves":ui.view;
+ const cur=["activites","bulletin","apercu","plan","plans"].includes(ui.view)?"eleves":ui.view;
  document.getElementById("nav").innerHTML=nav.map(([v,l])=>`<button data-nav="${v}" ${v===cur?'aria-current="page"':""}>${l}</button>`).join("");
  syncLabel();
  const err=ui.err?`<p class="err" role="alert">${esc(ui.err)} <button class="btn sm" data-reload="1">Recharger</button></p>`:"";
@@ -221,8 +224,8 @@ function render(){
  else if(ui.phase==="sansref") h=isDir()?vParam():`<section class="card pad"><h1>Référentiels à charger</h1><p>La direction doit d’abord charger les grilles et les activités.</p></section>`;
  else{
   if((ui.view==="relecture"||ui.view==="param")&&!isDir()) ui.view="eleves";
-  if(["activites","bulletin","apercu"].includes(ui.view)&&!pupil(ui.pupil)) ui.view="eleves";
-  h=({eleves:vEleves,activites:vActivites,bulletin:vBulletin,apercu:vApercu,relecture:vRelecture,param:vParam})[ui.view]();
+  if(["activites","bulletin","apercu","plan"].includes(ui.view)&&!pupil(ui.pupil)) ui.view="eleves";
+  h=({eleves:vEleves,activites:vActivites,bulletin:vBulletin,apercu:vApercu,relecture:vRelecture,param:vParam,plan:vPlan,plans:vPlansGroupe})[ui.view]();
  }
  app.innerHTML=err+h;
  hydrate();
@@ -236,7 +239,7 @@ function vLogin(){
 }
 function head(p,title,right){
  return `<div class="row between end noprint"><div><p class="mute" style="margin:0"><a href="#" data-nav="eleves">Élèves</a> › ${esc(p.n)} · ${p.lv}</p><h1>${title}</h1></div>${ph(B_ELEVES,p.photo,"avatar lg","Photo de "+p.n)}<div class="row">${right}</div></div>
- <div class="tabs"><button data-view="activites" aria-pressed="${ui.view==="activites"}">Activités</button><button data-view="bulletin" aria-pressed="${ui.view==="bulletin"}">Bulletin</button><button data-view="apercu" aria-pressed="${ui.view==="apercu"}">Aperçu du livret</button></div>`;
+ <div class="tabs"><button data-view="activites" aria-pressed="${ui.view==="activites"}">Activités</button><button data-view="bulletin" aria-pressed="${ui.view==="bulletin"}">Bulletin</button><button data-view="apercu" aria-pressed="${ui.view==="apercu"}">Aperçu du livret</button><button data-view="plan" aria-pressed="${ui.view==="plan"}">Plan de travail</button></div>`;
 }
 function chipState(pid){const s=STATE[bull(pid).state];return `<span class="chip ${s[1]}">${s[0]}</span>`;}
 
@@ -248,7 +251,7 @@ function vEleves(){
  const lvls=ambs.flatMap(a=>AMB_LEVELS[a]);
  let h=`<div><h1>Élèves</h1><p class="mute" style="margin:4px 0 0">${PUPILS.length} élève${PUPILS.length>1?"s":""} · année ${esc(YEAR.libelle)}</p></div>`;
  if(ui.note) h+=`<p class="msg" role="status">${esc(ui.note)}</p>`;
- for(const a of ambs){const L=PUPILS.filter(p=>p.amb===a); h+=`<h2>Ambiance ${a}${a==="3-6"?" · maternelle":" · cycles 2 et 3"}</h2>`+(L.length?tbl(L):`<p class="mute">Aucun élève pour l’instant.</p>`);}
+ for(const a of ambs){const L=PUPILS.filter(p=>p.amb===a); h+=`<div class="row between"><h2>Ambiance ${a}${a==="3-6"?" · maternelle":" · cycles 2 et 3"}</h2>${L.length?`<button class="btn sm" data-gplans="${a}">Plans de travail de l’ambiance</button>`:""}</div>`+(L.length?tbl(L):`<p class="mute">Aucun élève pour l’instant.</p>`);}
  if(!isDir()) return h+`<p class="mute small" style="margin:0">L’ajout d’un élève, la modification de sa fiche et son retrait sont faits par la direction.</p>`;
  const ed=ui.edit&&pupil(ui.edit);
  if(ed){
@@ -355,6 +358,69 @@ function vApercu(){
  const p=pupil(ui.pupil), st=bull(p.id).state;
  return head(p,"Aperçu du livret",chipState(p.id)+`<button class="btn" data-print="1">Imprimer ou enregistrer en PDF</button>`)+
  `<p class="mute small noprint" style="margin:0">Ce que les parents recevront. L’origine des positions n’y figure pas.${st!=="v"?" Ce bulletin n’est pas encore validé : le PDF définitif se tire après validation.":""}</p>`+sheet(p);
+}
+
+/* ---------- plans de travail ---------- */
+function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function pdate(v){const [y,m,d]=v.split("-").map(Number);return new Date(y,m-1,d);}
+function addDays(d,n){return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);}
+function weekOf(n){const t=new Date(), wd=(t.getDay()+6)%7; let mon=addDays(t,-wd); if(wd>4) mon=addDays(mon,7); mon=addDays(mon,7*n); return [iso(mon),iso(addDays(mon,4))];}
+function workDay(){const t=new Date(), wd=(t.getDay()+6)%7; return iso(wd>4?addDays(t,7-wd):t);}
+const FJ=new Intl.DateTimeFormat("fr-FR",{weekday:"long",day:"numeric",month:"long"}), FA=new Intl.DateTimeFormat("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+function cap(t){return t.charAt(0).toUpperCase()+t.slice(1);}
+function periodLabel(a,b){return a===b?cap(FA.format(pdate(a))):"Du "+FJ.format(pdate(a))+" au "+FA.format(pdate(b));}
+function planBoxes(a,b){
+ const out=[]; let d=pdate(a); const end=pdate(b);
+ for(let i=0;i<60&&d<=end;i++,d=addDays(d,1)){const wd=(d.getDay()+6)%7; if(wd<5) out.push("LMMJV"[wd]);}
+ if(!out.length) return [""]; if(out.length>5) return ["","","","",""]; return out;
+}
+function plansOf(pid){return (store.plans[pid]||[]).slice().sort((x,y)=>x.debut<y.debut?1:x.debut>y.debut?-1:0);}
+function actById(id){return ALLACTS.find(a=>a.id===id);}
+function planSheet(p,pl){
+ const boxes=planBoxes(pl.debut,pl.fin), acts=pl.acts.map(actById).filter(Boolean);
+ return `<div class="plansheet"><div class="phead">${ph(B_ELEVES,p.photo,"avatar xl","Photo de "+p.n)||`<span class="avatar xl vide" aria-hidden="true"></span>`}
+ <div><div class="pname">${esc(p.prenom)}</div><div class="mute">${esc(p.n)} · ${p.lv}</div><div class="pper">Mon plan de travail · ${esc(periodLabel(pl.debut,pl.fin))}</div></div></div>
+ ${acts.length?`<div class="pgrid">${acts.map(a=>`<div class="pcard">${ph(B_ACTS,a.photo,"","")||`<div class="noimg" aria-hidden="true"></div>`}<div class="nm">${esc(a.n)}</div><div class="boxes">${boxes.map(b=>`<span class="box">${b}</span>`).join("")}</div></div>`).join("")}</div>`
+  :`<p class="mute" style="margin-top:14px">Aucune activité dans ce plan pour l’instant.</p>`}</div>`;
+}
+function vPlan(){
+ const p=pupil(ui.pupil), list=plansOf(p.id), C=byCycle[CYCLE[p.lv]];
+ let pl=list.find(x=>x.id===ui.plan); if(!pl){pl=list[0]||null;ui.plan=pl?pl.id:null;}
+ const [w0a,w0b]=weekOf(0), [w1a,w1b]=weekOf(1), day=workDay();
+ let h=head(p,"Plan de travail",pl?`<button class="btn" data-print="1">Imprimer ce plan</button>`:"");
+ if(ui.note) h+=`<p class="msg noprint" role="status">${esc(ui.note)}</p>`;
+ h+=`<section class="card pad noprint"><h2>${list.length?"Plans de "+esc(p.prenom):"Premier plan de "+esc(p.prenom)}</h2>
+ ${list.length?`<div class="field" style="max-width:520px"><label for="plsel">Plan affiché</label><select id="plsel" class="in" data-plsel="1">${list.map(x=>`<option value="${x.id}" ${pl&&x.id===pl.id?"selected":""}>${esc(periodLabel(x.debut,x.fin))} · ${x.acts.length} activité${x.acts.length>1?"s":""}</option>`).join("")}</select></div>`:`<p class="mute" style="margin:4px 0 0">Choisissez la période, puis ajoutez les activités.</p>`}
+ <div class="row" style="margin-top:12px"><span class="small"><b>Nouveau plan :</b></span><button class="btn sm" data-plnew="${w0a}|${w0b}">Semaine du ${esc(FJ.format(pdate(w0a)))}</button><button class="btn sm" data-plnew="${w1a}|${w1b}">Semaine suivante</button><button class="btn sm" data-plnew="${day}|${day}">Une journée (${esc(FJ.format(pdate(day)))})</button></div>
+ <p class="mute small" style="margin:8px 0 0">Les dates se modifient ensuite librement, pour une journée ou toute autre période.</p></section>`;
+ if(!pl) return h;
+ const prev=list.find(x=>x.id!==pl.id&&x.debut<=pl.debut&&x.acts.length);
+ h+=`<section class="card pad noprint"><h2>Période et réglages</h2><div class="grid2" style="margin-top:6px">
+ <div class="field"><label for="pld">Début</label><input type="date" id="pld" data-pldate="debut" value="${pl.debut}"></div>
+ <div class="field"><label for="plf">Fin</label><input type="date" id="plf" data-pldate="fin" value="${pl.fin}"></div>
+ ${prev?`<button class="btn" data-plcopy="${prev.id}">Reprendre le plan précédent</button>`:""}
+ ${ui.pdel?`<span class="msg" style="padding:6px 10px">Supprimer ce plan ? <button class="btn sm pri" data-pldel="yes">Confirmer</button> <button class="btn sm" data-pldel="no">Annuler</button></span>`:`<button class="btn" data-pldel="ask">Supprimer ce plan</button>`}</div>
+ ${prev?`<p class="mute small" style="margin:8px 0 0">La reprise ajoute les activités du plan précédent qui ne sont pas encore acquises.</p>`:""}</section>`;
+ if(!ui.psub||!C.subs[ui.psub]) ui.psub=Object.keys(C.subs)[0];
+ let side="",last="";
+ for(const k of Object.keys(C.subs)){const [d,sb2]=k.split("|"); if(d!==last){side+=`<h3>${esc(d)}</h3>`;last=d;}
+  const n=C.subs[k].filter(a=>pl.acts.includes(a.id)).length;
+  side+=`<button data-psub="${esc(k)}" aria-pressed="${k===ui.psub}"><b style="font-weight:inherit">${esc(sb2)}</b><span>${n?n+" au plan":""}</span></button>`;}
+ const all=C.subs[ui.psub], shown=all.filter(a=>ui.pall||status(p,a)!==2||pl.acts.includes(a.id));
+ const cards=shown.map(a=>{const st=status(p,a), inp=pl.acts.includes(a.id);
+  return `<div class="card act ${a.t}">${ph(B_ACTS,a.photo,"thumb","")}<div class="n">${a.t==="P"?"★ ":""}${esc(a.n)} <span class="chip ${st===2?"v":st===1?"r":"w"}">${STAT[st]}</span></div><button class="btn sm ${inp?"":"pri"}" data-pltog="${a.id}" aria-pressed="${inp}">${inp?"Retirer du plan":"Ajouter au plan"}</button></div>`;}).join("");
+ h+=`<div class="split noprint"><aside class="card side" aria-label="Rubriques">${side}</aside><section class="list"><div class="row between"><h2>${esc(ui.psub.split("|")[1])}</h2>
+ <label class="small"><input type="checkbox" data-pall="1" ${ui.pall?"checked":""}> Afficher aussi les activités acquises</label></div>${cards||`<p class="mute">Toutes les activités de cette rubrique sont acquises.</p>`}</section></div>`;
+ h+=`<h2 class="noprint">Feuille imprimée · ${pl.acts.length} activité${pl.acts.length>1?"s":""}</h2>`+planSheet(p,pl);
+ return h;
+}
+function vPlansGroupe(){
+ const amb=ui.gamb, date=ui.gdate||workDay(), L=PUPILS.filter(p=>p.amb===amb), avec=[], sans=[];
+ for(const p of L){const pl=plansOf(p.id).find(x=>x.debut<=date&&date<=x.fin&&x.acts.length); if(pl) avec.push([p,pl]); else sans.push(p);}
+ return `<div class="row between end noprint"><div><p class="mute" style="margin:0"><a href="#" data-nav="eleves">Élèves</a> › Ambiance ${esc(amb)}</p><h1>Plans de travail de l’ambiance</h1></div>
+ <div class="row"><div class="field" style="margin:0"><label for="gd">Plans couvrant le</label><input type="date" id="gd" data-gdate="1" value="${date}"></div>${avec.length?`<button class="btn pri" data-print="1">Imprimer les ${avec.length} plan${avec.length>1?"s":""}</button>`:""}</div></div>
+ <p class="msg noprint">${avec.length} plan${avec.length>1?"s":""} à imprimer, une page par élève.${sans.length?` Sans plan à cette date : ${sans.map(p=>esc(p.n)).join(", ")}.`:""}</p>
+ ${avec.map(([p,pl])=>planSheet(p,pl)).join("")}`;
 }
 
 function vRelecture(){
@@ -551,6 +617,26 @@ async function importPhotos(files){
  ui.busy="";
  ui.note=`${ok} photo${ok>1?"s":""} importée${ok>1?"s":""} sur ${files.length}.`+(inconnus.length?` ${inconnus.length} fichier${inconnus.length>1?"s":""} sans activité correspondante : ${inconnus.slice(0,5).join(", ")}${inconnus.length>5?"…":""}.`:"")+(rates.length?` ${rates.length} en échec : ${rates.slice(0,5).join(", ")}${rates.length>5?"…":""}.`:"");
 }
+async function newPlan(pid,debut,fin){
+ const row=(await run(sb.from("plans").insert({eleve_id:pid,debut,fin,cree_par:me.id}).select()))[0];
+ (store.plans[pid]||(store.plans[pid]=[])).push({id:row.id,debut,fin,acts:[]});
+ ui.plan=row.id;ui.pdel=false;ui.note="Plan créé : "+periodLabel(debut,fin)+".";
+}
+async function deletePlan(pid,id){
+ await run(sb.from("plans").delete().eq("id",id));
+ store.plans[pid]=(store.plans[pid]||[]).filter(x=>x.id!==id);
+ ui.plan=null;ui.pdel=false;ui.note="Plan supprimé.";
+}
+function curPlan(){return (store.plans[ui.pupil]||[]).find(x=>x.id===ui.plan);}
+function planAdd(pl,ids){
+ const rows=[]; for(const id of ids){ if(pl.acts.includes(id)) continue; pl.acts.push(id); rows.push({plan_id:pl.id,activite_id:id,ordre:pl.acts.length}); }
+ if(rows.length) push(()=>run(sb.from("plan_activites").upsert(rows,{onConflict:"plan_id,activite_id"})));
+ return rows.length;
+}
+function planRemove(pl,id){
+ pl.acts=pl.acts.filter(x=>x!==id);
+ push(()=>run(sb.from("plan_activites").delete().eq("plan_id",pl.id).eq("activite_id",id)));
+}
 async function saveAct(id,f){
  const codes=[...new Set(f.codes.filter(Boolean))];
  if(id==="new"){
@@ -584,6 +670,14 @@ document.addEventListener("click",e=>{
  if(d.print){window.print();return;}
  if(d.import&&isDir()&&!DATA.acts.length&&!ALLACTS.length){ui.busy="Lecture du classeur…";ui.note="";render();guard(importRef);return;}
  if(d.closesem){ if(d.closesem==="yes"){guard(closeSem);return;} ui.confirmClose=d.closesem==="ask"; render(); return; }
+ if(d.plnew&&pupil(ui.pupil)){const [a,b]=d.plnew.split("|");guard(()=>newPlan(ui.pupil,a,b));return;}
+ if(d.pldel){ if(d.pldel==="yes"&&curPlan()){guard(()=>deletePlan(ui.pupil,ui.plan));return;} ui.pdel=d.pldel==="ask"; render(); return; }
+ if(d.pltog&&curPlan()){const pl=curPlan(); if(pl.acts.includes(d.pltog)) planRemove(pl,d.pltog); else planAdd(pl,[d.pltog]); ui.note=""; const y=window.scrollY; render(); window.scrollTo(0,y); return;}
+ if(d.plcopy&&curPlan()){const pl=curPlan(), src=(store.plans[ui.pupil]||[]).find(x=>x.id===d.plcopy), p=pupil(ui.pupil);
+  const n=src?planAdd(pl,src.acts.filter(id=>{const a=actById(id);return a&&!a.arch&&status(p,a)!==2;})):0;
+  ui.note=n?`${n} activité${n>1?"s":""} reprise${n>1?"s":""} du plan précédent.`:"Rien à reprendre : les activités du plan précédent sont acquises ou déjà dans ce plan."; render(); return;}
+ if(d.psub){ui.psub=d.psub; const y=window.scrollY; render(); window.scrollTo(0,y); return;}
+ if(d.gplans){ui.view="plans";ui.gamb=d.gplans;ui.gdate=null;ui.note="";render();window.scrollTo(0,0);return;}
  if(d.pphotodel&&isDir()){guard(()=>setPupilPhoto(d.pphotodel,null));return;}
  if(d.aphotodel&&isDir()){guard(()=>setActPhoto(d.aphotodel,null));return;}
  if(d.ptab){ui.ptab=d.ptab;ui.aedit=null;ui.note="";render();return;}
@@ -593,7 +687,7 @@ document.addEventListener("click",e=>{
  if(d.retire&&isDir()){ if(d.retire==="yes"){guard(()=>retirePupil(ui.edit));return;} ui.confirmRetire=d.retire==="ask"; render(); return; }
  if(d.restore&&isDir()){guard(()=>restorePupil(d.restore));return;}
  if(d.nav){e.preventDefault();ui.view=d.nav;ui.edit=null;}
- else if(d.open){ui.pupil=d.open;ui.view=d.view;ui.open={};}
+ else if(d.open){ui.pupil=d.open;ui.view=d.view;ui.open={};ui.plan=null;ui.pdel=false;}
  else if(d.view){ui.view=d.view;}
  else if(d.sub){ui.sub=d.sub;}
  else if(d.act){const p=pupil(ui.pupil);setStatus(p,DATA.acts.find(a=>a.id===d.act),+d.s);}
@@ -624,6 +718,15 @@ document.addEventListener("change",e=>{
   else if(d.aphoto) guard(()=>setActPhoto(d.aphoto,files[0]));
   else if(d.lot) guard(()=>importPhotos(files));
   return;
+ }
+ if(d.plsel){ui.plan=t.value;ui.pdel=false;ui.note="";render();return;}
+ if(d.pall){ui.pall=t.checked;render();return;}
+ if(d.gdate){ui.gdate=t.value||null;render();return;}
+ if(d.pldate&&curPlan()){
+  const pl=curPlan(), v=t.value; if(!v){t.value=pl[d.pldate];return;}
+  pl[d.pldate]=v; if(pl.fin<pl.debut){ if(d.pldate==="debut") pl.fin=v; else pl.debut=v; }
+  const patch={debut:pl.debut,fin:pl.fin}; push(()=>run(sb.from("plans").update(patch).eq("id",pl.id)));
+  render();return;
  }
  if(d.acy){ui.acy=t.value;ui.asub=null;ui.aedit=null;render();return;}
  if(d.asub){ui.asub=t.value;ui.aedit=null;render();return;}

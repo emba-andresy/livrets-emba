@@ -244,3 +244,32 @@ create policy photos_remplacement on storage.objects for update to authenticated
   with check (bucket_id in ('photos-eleves', 'photos-activites') and public.est_direction());
 create policy photos_retrait on storage.objects for delete to authenticated using (
   bucket_id in ('photos-eleves', 'photos-activites') and public.est_direction());
+
+-- Plans de travail : une période, un élève, une liste d'activités
+create table plans (
+  id uuid primary key default gen_random_uuid(),
+  eleve_id uuid not null references eleves (id) on delete cascade,
+  debut date not null,
+  fin date not null,
+  cree_par uuid references profils (id),
+  cree_le timestamptz not null default now(),
+  check (fin >= debut)
+);
+create table plan_activites (
+  plan_id uuid not null references plans (id) on delete cascade,
+  activite_id text not null references activites (id),
+  ordre integer not null default 0,
+  primary key (plan_id, activite_id)
+);
+create function plan_visible(p uuid) returns boolean
+  language sql stable security definer set search_path = public as
+$$ select exists (select 1 from plans where id = p and eleve_visible(eleve_id)) $$;
+alter table plans enable row level security;
+alter table plan_activites enable row level security;
+create policy plans_acces on plans for all to authenticated
+  using (eleve_visible(eleve_id)) with check (eleve_visible(eleve_id));
+create policy plan_activites_acces on plan_activites for all to authenticated
+  using (plan_visible(plan_id)) with check (plan_visible(plan_id));
+grant select, insert, update, delete on plans, plan_activites to authenticated;
+revoke all on plans, plan_activites from anon;
+revoke truncate, references, trigger on plans, plan_activites from authenticated;
