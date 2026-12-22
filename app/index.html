@@ -92,7 +92,8 @@ input[type=text],input[type=email],input[type=password],input[type=date],select.
 .err{background:#fde8ec;border:1px solid #f3a5b5;border-radius:10px;padding:10px 14px}
 .sync{font-size:13px;opacity:.85}
 .grid2{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
-@media print{.top,.noprint,.tabs{display:none!important}body{background:#fff}main{padding:0!important;max-width:none!important}.sheet{border:0;padding:0}.sheet h2,.sheet thead th,.pill,.sheet .now{-webkit-print-color-adjust:exact;print-color-adjust:exact}.sheet table{break-inside:auto}.sheet tr{break-inside:avoid}}
+@page{size:A4;margin:14mm 12mm}
+@media print{html,body{background:#fff!important}.top,.noprint,.tabs{display:none!important}body>*:not(main){display:none!important}main{padding:0!important;margin:0!important;max-width:none!important;display:block!important}.wrap{overflow:visible!important}.sheet{border:0;padding:0;border-radius:0;font-size:12px}.sheet table{font-size:11.5px;break-inside:auto}.sheet thead{display:table-header-group}.sheet tr{break-inside:avoid}.sheet h2{break-after:avoid;margin-top:12px}.sheet .keep{break-inside:avoid;height:42mm;margin-bottom:-42mm}.sheet .ap{break-inside:avoid;break-before:avoid}.sheet h2,.sheet thead th,.pill,.sheet .now,.sheet tr.dom td,.sheet .fut{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 </style>
 </head>
 <body>

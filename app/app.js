@@ -278,7 +278,7 @@ function sheet(p){
  <p style="margin:10px 0 0"><b>Élève :</b> ${esc(p.n)} · <b>Classe :</b> Ambiance ${p.amb}</p>
  <div class="lg"><span><span class="pill c1">NA</span> Non atteints</span><span><span class="pill c2">PA</span> Partiellement atteints</span><span><span class="pill c3">A</span> Atteints</span><span><span class="pill c4">D</span> Dépassés</span><span>→ Prévu plus tard dans le cycle</span><span>○ Non évalué ce semestre</span></div>`;
  for(const d of discs(cy)){
-  h+=`<h2>${esc(d)}</h2><div class="wrap"><table><thead><tr><th scope="col" rowspan="2">Éléments évalués</th>${L.map((lv,i)=>`<th scope="col" colspan="2" class="${Math.floor(cur/2)===i?"now":""}">${lv}</th>`).join("")}<th scope="col" rowspan="2">Activités acquises cette année</th></tr><tr>${L.map((lv,i)=>[1,2].map(s=>`<th scope="col" class="p ${cur===i*2+s-1?"now":""}">S${s}</th>`).join("")).join("")}</tr></thead><tbody>`;
+  h+=`<div class="keep"></div><h2>${esc(d)}</h2><div class="wrap"><table><thead><tr><th scope="col" rowspan="2">Éléments évalués</th>${L.map((lv,i)=>`<th scope="col" colspan="2" class="${Math.floor(cur/2)===i?"now":""}">${lv}</th>`).join("")}<th scope="col" rowspan="2">Activités acquises cette année</th></tr><tr>${L.map((lv,i)=>[1,2].map(s=>`<th scope="col" class="p ${cur===i*2+s-1?"now":""}">S${s}</th>`).join("")).join("")}</tr></thead><tbody>`;
   let dom="";
   for(const l of DATA.grid[cy].filter(x=>x.disc===d)){
    if(l.dom!==dom&&l.dom!==d){dom=l.dom;h+=`<tr class="dom"><td colspan="${L.length*2+2}">${esc(dom)}</td></tr>`;}
@@ -293,7 +293,7 @@ function sheet(p){
   }
   h+=`</tbody></table></div><div class="ap"><b>${d.startsWith("Anglais")?"Teacher’s comment":"Appréciation"}</b><div>${esc(b.app[d]||"")}</div></div>`;
  }
- h+=`<h2>Appréciation générale</h2><div class="ap"><div>${esc(b.app.__gen||"")}</div><div style="margin-top:6px">${esc(b.app.__gen_en||"")}</div></div></div>`;
+ h+=`<div class="keep"></div><h2>Appréciation générale</h2><div class="ap"><div>${esc(b.app.__gen||"")}</div><div style="margin-top:6px">${esc(b.app.__gen_en||"")}</div></div></div>`;
  return h;
 }
 function vApercu(){
