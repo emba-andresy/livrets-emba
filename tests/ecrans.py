@@ -53,6 +53,15 @@ async def main():
         n=await pg.evaluate("[__T.eleves.length,__T.inscriptions.length,__T.bulletins.length,__T.eleves.map(e=>e.ambiance).join()]")
         check('3 élèves ajoutés avec inscription, bulletin et ambiance', n[:3]==[3,3,3] and n[3]=='6-12,3-6,6-12', n)
         cam=await pg.evaluate("__T.eleves.find(e=>e.prenom==='Camille').id")
+        # fiche élève : modification, changement de niveau, retrait, réintégration
+        jul=await pg.evaluate("__T.eleves.find(e=>e.prenom==='Jules').id")
+        await pg.click(f'[data-edit="{jul}"]'); await pg.fill('#mp','Julien'); await pg.select_option('#ml','CE2'); await pg.click('#fedit button[type=submit]'); await pg.wait_for_timeout(300)
+        r=await pg.evaluate(f"[__T.eleves.find(e=>e.id==='{jul}').prenom,__T.inscriptions.find(i=>i.eleve_id==='{jul}').niveau]")
+        check('fiche modifiée : prénom et niveau enregistrés', r==['Julien','CE2'] and 'Julien EXEMPLE' in await txt(), r)
+        await pg.click(f'[data-edit="{jul}"]'); await pg.click('[data-retire=ask]'); await pg.click('[data-retire=yes]'); await pg.wait_for_timeout(300)
+        t0=await txt(); check('élève retiré : hors liste, données gardées, visible dans les retirés', await pg.evaluate(f"__T.eleves.find(e=>e.id==='{jul}').actif")==False and '2 élèves' in t0 and 'Élèves retirés' in t0 and await pg.evaluate("__T.bulletins.length")==3, t0[:200])
+        await pg.click(f'[data-restore="{jul}"]'); await pg.wait_for_timeout(500)
+        check('élève réintégré', '3 élèves' in await txt() and await pg.evaluate("__T.bulletins.length")==3, (await txt())[:120])
         # activités
         await pg.click(f'[data-open="{cam}"][data-view=activites]')
         btns=await pg.query_selector_all('[data-act][data-s="2"]')

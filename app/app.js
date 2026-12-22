@@ -23,11 +23,11 @@ const EN={"ANG-1":"listening","ANG-2":"speaking","ANG-3":"conversation","ANG-4":
 const sb=window.supabase.createClient(window.EMBA_CONFIG.url,window.EMBA_CONFIG.key);
 let me=null;            // {id,nom,role,ambiance,actif,email}
 let YEAR=null, SEMS=[], SEMROW=null, SEM=1;
-let PUPILS=[];          // {id,n,prenom,nom,lv,amb}
+let PUPILS=[], RETIRES=[]; // {id,n,prenom,nom,lv,amb}
 let DATA={grid:{C1:[],C2:[],C3:[]},acts:[]}, byCycle={}, byCode={};
 let store={status:{},bull:{},seuils:{},hist:{}};
 let PROFILS=[];
-const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:""};
+const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:"",edit:null,confirmRetire:false};
 const isDir=()=>me&&me.role==="direction";
 
 /* ---------- outils ---------- */
@@ -139,10 +139,11 @@ function buildRef(lignes,acts,liens){
 }
 async function loadPupils(years,allSems){
  const [eleves,insc,bulls,pos,apps,stats]=await Promise.all([
-  all("eleves",["nom","prenom","id"],q=>q.eq("actif",true)), all("inscriptions",["eleve_id","annee_id"]), all("bulletins",["id"]),
+  all("eleves",["nom","prenom","id"]), all("inscriptions",["eleve_id","annee_id"]), all("bulletins",["id"]),
   all("positions",["bulletin_id","ligne_code"]), all("appreciations",["bulletin_id","cle"]), all("statuts",["eleve_id","activite_id"],q=>q.eq("annee_id",YEAR.id))]);
  const lvOf={}; for(const i of insc) lvOf[i.eleve_id+"|"+i.annee_id]=i.niveau;
- PUPILS=eleves.filter(e=>lvOf[e.id+"|"+YEAR.id]).map(e=>({id:e.id,prenom:e.prenom,nom:e.nom,n:e.prenom+" "+e.nom,lv:lvOf[e.id+"|"+YEAR.id],amb:e.ambiance}));
+ RETIRES=eleves.filter(e=>!e.actif).map(e=>({id:e.id,n:e.prenom+" "+e.nom,amb:e.ambiance}));
+ PUPILS=eleves.filter(e=>e.actif&&lvOf[e.id+"|"+YEAR.id]).map(e=>({id:e.id,prenom:e.prenom,nom:e.nom,n:e.prenom+" "+e.nom,lv:lvOf[e.id+"|"+YEAR.id],amb:e.ambiance}));
  store.status={}; for(const s of stats) (store.status[s.eleve_id]||(store.status[s.eleve_id]={}))[s.activite_id]=s.statut;
  const semById={}; for(const s of allSems) semById[s.id]=s;
  const posBy={}, appBy={};
@@ -205,17 +206,29 @@ function chipState(pid){const s=STATE[bull(pid).state];return `<span class="chip
 function vEleves(){
  const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr><th scope="col">Élève</th><th scope="col">Niveau</th><th scope="col">Activités acquises cette année</th><th scope="col">Bulletin du semestre</th><th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${list.map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all);
   return `<tr><th scope="row">${esc(p.n)}</th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${all.length?Math.round(100*a/all.length):0}%"></i></div><span>${a} / ${all.length}</span></div></td><td>${chipState(p.id)}</td>
-  <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm" data-open="${p.id}" data-view="activites">Activités</button><button class="btn sm" data-open="${p.id}" data-view="bulletin">Bulletin</button></span></td></tr>`;}).join("")}</tbody></table></div>`;
+  <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm" data-open="${p.id}" data-view="activites">Activités</button><button class="btn sm" data-open="${p.id}" data-view="bulletin">Bulletin</button><button class="btn sm" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button></span></td></tr>`;}).join("")}</tbody></table></div>`;
  const ambs=isDir()?["6-12","3-6"]:[me.ambiance];
  const lvls=ambs.flatMap(a=>AMB_LEVELS[a]);
  let h=`<div><h1>Élèves</h1><p class="mute" style="margin:4px 0 0">${PUPILS.length} élève${PUPILS.length>1?"s":""} · année ${esc(YEAR.libelle)}</p></div>`;
  if(ui.note) h+=`<p class="msg" role="status">${esc(ui.note)}</p>`;
  for(const a of ambs){const L=PUPILS.filter(p=>p.amb===a); h+=`<h2>Ambiance ${a}${a==="3-6"?" · maternelle":" · cycles 2 et 3"}</h2>`+(L.length?tbl(L):`<p class="mute">Aucun élève pour l’instant.</p>`);}
+ const ed=ui.edit&&pupil(ui.edit);
+ if(ed){
+  const edl=isDir()?lvls:AMB_LEVELS[me.ambiance], figé=locked(ed.id);
+  h+=`<section class="card pad" id="fiche"><h2>Modifier la fiche de ${esc(ed.n)}</h2><form id="fedit" class="grid2" style="margin-top:6px">
+  <div class="field"><label for="mp">Prénom</label><input type="text" id="mp" required maxlength="60" value="${esc(ed.prenom)}"></div>
+  <div class="field"><label for="mn">Nom</label><input type="text" id="mn" required maxlength="60" value="${esc(ed.nom)}"></div>
+  <div class="field"><label for="ml">Niveau</label><select id="ml" class="in" ${figé?"disabled":""}>${edl.map(l=>`<option ${l===ed.lv?"selected":""}>${l}</option>`).join("")}</select></div>
+  <button class="btn pri" type="submit">Enregistrer</button><button class="btn" type="button" data-edit="">Fermer</button></form>
+  <p class="mute small" style="margin:8px 0 0">${figé?"Le niveau ne se change pas tant que le bulletin du semestre est en relecture ou validé : faites-le rouvrir d’abord.":"Changer de niveau garde les activités déjà acquises. Si l’élève change de cycle, le bulletin en cours repart de la grille du nouveau cycle."}</p>
+  ${ui.confirmRetire?`<p class="msg" style="margin-top:10px">Retirer ${esc(ed.n)} de la liste ? Ses activités et ses bulletins sont conservés, et la direction peut le réintégrer. <button class="btn sm pri" data-retire="yes">Confirmer le retrait</button> <button class="btn sm" data-retire="no">Annuler</button></p>`:`<div class="row" style="margin-top:10px"><button class="btn" data-retire="ask">Retirer de la liste (départ de l’école)</button></div>`}</section>`;
+ }
  h+=`<section class="card pad"><h2>Ajouter un élève</h2><form id="feleve" class="grid2" style="margin-top:6px">
  <div class="field"><label for="ep">Prénom</label><input type="text" id="ep" required maxlength="60"></div>
  <div class="field"><label for="en">Nom</label><input type="text" id="en" required maxlength="60"></div>
  <div class="field"><label for="el">Niveau</label><select id="el" class="in">${lvls.map(l=>`<option>${l}</option>`).join("")}</select></div>
  <button class="btn pri" type="submit">Ajouter</button></form></section>`;
+ if(isDir()&&RETIRES.length) h+=`<section class="card pad"><h2>Élèves retirés de la liste</h2><div class="wrap" style="margin-top:6px"><table><tbody>${RETIRES.map(r=>`<tr><th scope="row">${esc(r.n)}</th><td>Ambiance ${r.amb}</td><td style="text-align:right"><button class="btn sm" data-restore="${r.id}">Réintégrer</button></td></tr>`).join("")}</tbody></table></div></section>`;
  return h;
 }
 
@@ -414,6 +427,25 @@ async function addPupil(prenom,nom,lv){
  store.bull[e.id]={id:b.id,pos:{},app:{},state:"b",comment:""};
  ui.note=`${prenom} ${nom} ajouté en ${lv}.`;
 }
+async function editPupil(id,prenom,nom,lv){
+ const p=pupil(id), amb=AMB_OF(lv);
+ await run(sb.from("eleves").update({prenom,nom,ambiance:amb}).eq("id",id));
+ if(lv!==p.lv) await run(sb.from("inscriptions").update({niveau:lv}).eq("eleve_id",id).eq("annee_id",YEAR.id));
+ Object.assign(p,{prenom,nom,n:prenom+" "+nom,lv,amb});
+ PUPILS.sort((a,b)=>a.nom.localeCompare(b.nom,"fr")||a.prenom.localeCompare(b.prenom,"fr"));
+ ui.edit=null;ui.confirmRetire=false;ui.note=`Fiche de ${p.n} mise à jour (${lv}).`;
+}
+async function retirePupil(id){
+ const p=pupil(id);
+ await run(sb.from("eleves").update({actif:false}).eq("id",id));
+ PUPILS=PUPILS.filter(x=>x.id!==id); RETIRES.push({id,n:p.n,amb:p.amb});
+ ui.edit=null;ui.confirmRetire=false;ui.note=`${p.n} a été retiré de la liste. Ses données sont conservées.`;
+}
+async function restorePupil(id){
+ await run(sb.from("eleves").update({actif:true}).eq("id",id));
+ ui.note="Élève réintégré.";
+ await loadAll();
+}
 async function closeSem(){
  await run(sb.from("semestres").update({cloture:true}).eq("id",SEMROW.id));
  ui.confirmClose=false;ui.note="Semestre 1 clôturé : l’appli est passée au semestre 2.";
@@ -428,7 +460,10 @@ document.addEventListener("click",e=>{
  if(d.print){window.print();return;}
  if(d.import){ui.busy="Lecture du classeur…";ui.note="";render();guard(importRef);return;}
  if(d.closesem){ if(d.closesem==="yes"){guard(closeSem);return;} ui.confirmClose=d.closesem==="ask"; render(); return; }
- if(d.nav){e.preventDefault();ui.view=d.nav;}
+ if(d.edit!==undefined){ui.edit=d.edit||null;ui.confirmRetire=false;ui.note="";render();const f=document.getElementById("fiche");if(f)f.scrollIntoView({block:"center"});return;}
+ if(d.retire){ if(d.retire==="yes"){guard(()=>retirePupil(ui.edit));return;} ui.confirmRetire=d.retire==="ask"; render(); return; }
+ if(d.restore&&isDir()){guard(()=>restorePupil(d.restore));return;}
+ if(d.nav){e.preventDefault();ui.view=d.nav;ui.edit=null;}
  else if(d.open){ui.pupil=d.open;ui.view=d.view;ui.open={};}
  else if(d.view){ui.view=d.view;}
  else if(d.sub){ui.sub=d.sub;}
@@ -478,6 +513,10 @@ document.addEventListener("submit",e=>{
    if(error){ui.note="Connexion refusée : vérifiez l’adresse et le mot de passe.";render();const em=document.getElementById("em");if(em) em.value=email;}
    else{ui.note="";start();}});
  }else if(f.id==="fannee"){guard(()=>createYear(f.querySelector("#al").value.trim()));}
+ else if(f.id==="fedit"){
+  const prenom=f.querySelector("#mp").value.trim(), nom=f.querySelector("#mn").value.trim(), lv=f.querySelector("#ml").value;
+  if(prenom&&nom&&CYCLE[lv]&&pupil(ui.edit)) guard(()=>editPupil(ui.edit,prenom,nom,lv));
+ }
  else if(f.id==="feleve"){
   const prenom=f.querySelector("#ep").value.trim(), nom=f.querySelector("#en").value.trim(), lv=f.querySelector("#el").value;
   if(prenom&&nom&&CYCLE[lv]) guard(()=>addPupil(prenom,nom,lv));

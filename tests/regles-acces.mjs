@@ -59,6 +59,12 @@ r=await as(U.e36,`insert into positions values ('${nb}','C2-FR-LEC-1','3','2') o
 r=await as(U.e36,`insert into appreciations values ('${nb}','__gen','Bien') on conflict (bulletin_id,cle) do update set texte=excluded.texte`); check('éduc enregistre une appréciation', !r.err, r);
 await db.exec(`insert into activites (id,cycle,domaine,rubrique,ordre,nom) values ('M1','C1','d','r',1,'n')`);
 r=await as(U.e36,`insert into statuts (eleve_id,activite_id,annee_id,statut,modifie_par) values ('${nid}','M1','20000000-0000-0000-0000-000000000001',2,'${U.e36}') on conflict (eleve_id,activite_id,annee_id) do update set statut=excluded.statut`); check('éduc enregistre un statut d’activité', !r.err, r);
+r=await as(U.e36,`update eleves set prenom='Nina B.' where id='${nid}'`); check('éduc modifie la fiche de son élève', r.n===1, r);
+r=await as(U.e36,`update inscriptions set niveau='MS' where eleve_id='${nid}'`); check('éduc change le niveau de son élève', r.n===1, r);
+r=await as(U.e36,`update eleves set ambiance='6-12' where id='${nid}'`); check('éduc ne peut pas passer un élève dans l’autre ambiance', !!r.err, r);
+r=await as(U.e612,`update eleves set prenom='X' where id='${nid}'`); check('éduc 6-12 ne modifie pas un élève 3-6', r.n===0, r);
+r=await as(U.e36,`update eleves set actif=false where id='${nid}'`); check('éduc retire son élève de la liste', r.n===1, r);
+r=await as(U.dir,`update eleves set actif=true, ambiance='6-12' where id='${nid}'`); check('direction réintègre et change d’ambiance', r.n===1, r);
 r=await as(U.e36,`insert into lignes values ('X','C1','d','d','l',false,9) on conflict (code) do update set libelle=excluded.libelle`); check('éduc ne peut pas charger les référentiels', !!r.err, r);
 r=await as(U.dir,`insert into lignes values ('X','C1','d','d','l',false,9) on conflict (code) do update set libelle=excluded.libelle`); check('direction charge les référentiels', !r.err, r);
 r=await as(U.dir,`update profils set actif=true, nom='Nouvelle', ambiance='3-6' where id='${U.inconnu}'`); check('direction active un compte', r.n===1, r);
