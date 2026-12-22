@@ -49,9 +49,12 @@ await db.exec(`set role anon;`); try{ await db.query('select * from eleves'); ch
 
 // parcours réels de l'appli
 r=await as(U.inconnu,`select nom, actif from profils`); check('nouveau compte : profil créé désactivé, visible de lui seul', r.rows?.length===1 && r.rows[0].actif===false && r.rows[0].nom==='c@x.fr', r);
-r=await as(U.e36,`insert into eleves (nom,prenom,ambiance) values ('TEST','Nina','3-6') returning id`); check('éduc ajoute un élève de son ambiance (avec retour)', r.rows?.length===1, r);
+r=await as(U.e36,`insert into eleves (nom,prenom,ambiance) values ('TEST','Nina','3-6') returning id`); check('éduc ne peut pas ajouter un élève, même de son ambiance', !!r.err, r);
+r=await as(U.dir,`insert into eleves (nom,prenom,ambiance) values ('TEST','Nina','3-6') returning id`); check('direction ajoute un élève (avec retour)', r.rows?.length===1, r);
 const nid=r.rows?.[0]?.id;
-r=await as(U.e36,`insert into inscriptions values ('${nid}','20000000-0000-0000-0000-000000000001','GS')`); check('éduc inscrit son élève', !r.err, r);
+r=await as(U.e36,`insert into inscriptions values ('${nid}','20000000-0000-0000-0000-000000000001','GS')`); check('éduc ne peut pas inscrire un élève', !!r.err, r);
+r=await as(U.dir,`insert into inscriptions values ('${nid}','20000000-0000-0000-0000-000000000001','GS')`); check('direction inscrit l’élève', !r.err, r);
+r=await as(U.e36,`select niveau from inscriptions where eleve_id='${nid}'`); check('éduc lit le niveau de son élève', r.rows?.length===1, r);
 r=await as(U.e36,`insert into bulletins (eleve_id,semestre_id) values ('${nid}','30000000-0000-0000-0000-000000000001') returning id`); check('éduc crée le bulletin (avec retour)', r.rows?.length===1, r);
 const nb=r.rows?.[0]?.id;
 r=await as(U.e36,`insert into positions values ('${nb}','C2-FR-LEC-1','2',null) on conflict (bulletin_id,ligne_code) do update set valeur=excluded.valeur, proposee=excluded.proposee`); check('éduc enregistre une position (upsert)', !r.err, r);
@@ -59,11 +62,12 @@ r=await as(U.e36,`insert into positions values ('${nb}','C2-FR-LEC-1','3','2') o
 r=await as(U.e36,`insert into appreciations values ('${nb}','__gen','Bien') on conflict (bulletin_id,cle) do update set texte=excluded.texte`); check('éduc enregistre une appréciation', !r.err, r);
 await db.exec(`insert into activites (id,cycle,domaine,rubrique,ordre,nom) values ('M1','C1','d','r',1,'n')`);
 r=await as(U.e36,`insert into statuts (eleve_id,activite_id,annee_id,statut,modifie_par) values ('${nid}','M1','20000000-0000-0000-0000-000000000001',2,'${U.e36}') on conflict (eleve_id,activite_id,annee_id) do update set statut=excluded.statut`); check('éduc enregistre un statut d’activité', !r.err, r);
-r=await as(U.e36,`update eleves set prenom='Nina B.' where id='${nid}'`); check('éduc modifie la fiche de son élève', r.n===1, r);
-r=await as(U.e36,`update inscriptions set niveau='MS' where eleve_id='${nid}'`); check('éduc change le niveau de son élève', r.n===1, r);
-r=await as(U.e36,`update eleves set ambiance='6-12' where id='${nid}'`); check('éduc ne peut pas passer un élève dans l’autre ambiance', !!r.err, r);
+r=await as(U.e36,`update eleves set prenom='Nina B.' where id='${nid}'`); check('éduc ne modifie pas la fiche d’un élève', r.n===0, r);
+r=await as(U.e36,`update inscriptions set niveau='MS' where eleve_id='${nid}'`); check('éduc ne change pas le niveau', r.n===0, r);
+r=await as(U.e36,`update eleves set ambiance='6-12' where id='${nid}'`); check('éduc ne peut pas passer un élève dans l’autre ambiance', !!r.err||r.n===0, r);
 r=await as(U.e612,`update eleves set prenom='X' where id='${nid}'`); check('éduc 6-12 ne modifie pas un élève 3-6', r.n===0, r);
-r=await as(U.e36,`update eleves set actif=false where id='${nid}'`); check('éduc retire son élève de la liste', r.n===1, r);
+r=await as(U.e36,`update eleves set actif=false where id='${nid}'`); check('éduc ne retire pas un élève', r.n===0, r);
+r=await as(U.dir,`update eleves set actif=false where id='${nid}'`); check('direction retire un élève', r.n===1, r);
 r=await as(U.dir,`update eleves set actif=true, ambiance='6-12' where id='${nid}'`); check('direction réintègre et change d’ambiance', r.n===1, r);
 r=await as(U.e36,`insert into lignes values ('X','C1','d','d','l',false,9) on conflict (code) do update set libelle=excluded.libelle`); check('éduc ne peut pas charger les référentiels', !!r.err, r);
 r=await as(U.dir,`insert into lignes values ('X','C1','d','d','l',false,9) on conflict (code) do update set libelle=excluded.libelle`); check('direction charge les référentiels', !r.err, r);

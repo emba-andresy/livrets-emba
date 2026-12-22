@@ -115,7 +115,7 @@ async def main():
         await pg.click('#sortir'); await pg.wait_for_selector('#flogin'); await login('edu@e.fr','x2')
         t=await txt(); check('éduc 3-6 : rubrique de son ambiance seulement', 'Ambiance 3-6' in t and 'Ambiance 6-12' not in t, t[:200])
         check('éduc : pas de menu direction', 'Paramétrage' not in await pg.inner_text('#nav'))
-        opts=await pg.evaluate("[...document.querySelectorAll('#el option')].map(o=>o.textContent).join()"); check('éduc 3-6 : niveaux maternelle seulement', opts=='TPS,PS,MS,GS', opts)
+        n=await pg.evaluate("[document.querySelectorAll('#feleve').length,document.querySelectorAll('[data-edit]').length,document.querySelectorAll('[data-open]').length]"); check('éduc : ni ajout ni modification d’élève, mais accès aux activités et bulletins', n[0]==0 and n[1]==0 and n[2]==2, n)
         await pg.click('#sortir'); await pg.wait_for_selector('#flogin'); await login('dir@e.fr','x1')
         await pg.click(f'[data-open="{cam}"][data-view=bulletin]')
         check('après reconnexion : bulletin validé relu depuis la base', 'validé et verrouillé' in await txt())

@@ -179,13 +179,11 @@ create policy activite_lignes_gestion on activite_lignes for all to authenticate
 create policy seuils_lecture on seuils for select to authenticated using (mon_ambiance() is not null);
 create policy seuils_gestion on seuils for all to authenticated using (est_direction()) with check (est_direction());
 
--- Élèves : son ambiance pour l'éducateur, tout pour la direction
+-- Élèves : l'éducateur lit ceux de son ambiance ; seule la direction ajoute, modifie, retire et change le niveau
 create policy eleves_lecture on eleves for select to authenticated using (est_direction() or ambiance = mon_ambiance());
-create policy eleves_gestion on eleves for all to authenticated
-  using (est_direction() or ambiance = mon_ambiance())
-  with check (est_direction() or ambiance = mon_ambiance());
-create policy inscriptions_acces on inscriptions for all to authenticated
-  using (eleve_visible(eleve_id)) with check (eleve_visible(eleve_id));
+create policy eleves_gestion on eleves for all to authenticated using (est_direction()) with check (est_direction());
+create policy inscriptions_lecture on inscriptions for select to authenticated using (eleve_visible(eleve_id));
+create policy inscriptions_gestion on inscriptions for all to authenticated using (est_direction()) with check (est_direction());
 
 -- Suivi des activités
 create policy statuts_acces on statuts for all to authenticated

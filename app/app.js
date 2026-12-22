@@ -206,15 +206,16 @@ function chipState(pid){const s=STATE[bull(pid).state];return `<span class="chip
 function vEleves(){
  const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr><th scope="col">Élève</th><th scope="col">Niveau</th><th scope="col">Activités acquises cette année</th><th scope="col">Bulletin du semestre</th><th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${list.map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all);
   return `<tr><th scope="row">${esc(p.n)}</th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${all.length?Math.round(100*a/all.length):0}%"></i></div><span>${a} / ${all.length}</span></div></td><td>${chipState(p.id)}</td>
-  <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm" data-open="${p.id}" data-view="activites">Activités</button><button class="btn sm" data-open="${p.id}" data-view="bulletin">Bulletin</button><button class="btn sm" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button></span></td></tr>`;}).join("")}</tbody></table></div>`;
+  <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm" data-open="${p.id}" data-view="activites">Activités</button><button class="btn sm" data-open="${p.id}" data-view="bulletin">Bulletin</button>${isDir()?`<button class="btn sm" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button>`:""}</span></td></tr>`;}).join("")}</tbody></table></div>`;
  const ambs=isDir()?["6-12","3-6"]:[me.ambiance];
  const lvls=ambs.flatMap(a=>AMB_LEVELS[a]);
  let h=`<div><h1>Élèves</h1><p class="mute" style="margin:4px 0 0">${PUPILS.length} élève${PUPILS.length>1?"s":""} · année ${esc(YEAR.libelle)}</p></div>`;
  if(ui.note) h+=`<p class="msg" role="status">${esc(ui.note)}</p>`;
  for(const a of ambs){const L=PUPILS.filter(p=>p.amb===a); h+=`<h2>Ambiance ${a}${a==="3-6"?" · maternelle":" · cycles 2 et 3"}</h2>`+(L.length?tbl(L):`<p class="mute">Aucun élève pour l’instant.</p>`);}
+ if(!isDir()) return h+`<p class="mute small" style="margin:0">L’ajout d’un élève, la modification de sa fiche et son retrait sont faits par la direction.</p>`;
  const ed=ui.edit&&pupil(ui.edit);
  if(ed){
-  const edl=isDir()?lvls:AMB_LEVELS[me.ambiance], figé=locked(ed.id);
+  const edl=lvls, figé=locked(ed.id);
   h+=`<section class="card pad" id="fiche"><h2>Modifier la fiche de ${esc(ed.n)}</h2><form id="fedit" class="grid2" style="margin-top:6px">
   <div class="field"><label for="mp">Prénom</label><input type="text" id="mp" required maxlength="60" value="${esc(ed.prenom)}"></div>
   <div class="field"><label for="mn">Nom</label><input type="text" id="mn" required maxlength="60" value="${esc(ed.nom)}"></div>
@@ -460,8 +461,8 @@ document.addEventListener("click",e=>{
  if(d.print){window.print();return;}
  if(d.import){ui.busy="Lecture du classeur…";ui.note="";render();guard(importRef);return;}
  if(d.closesem){ if(d.closesem==="yes"){guard(closeSem);return;} ui.confirmClose=d.closesem==="ask"; render(); return; }
- if(d.edit!==undefined){ui.edit=d.edit||null;ui.confirmRetire=false;ui.note="";render();const f=document.getElementById("fiche");if(f)f.scrollIntoView({block:"center"});return;}
- if(d.retire){ if(d.retire==="yes"){guard(()=>retirePupil(ui.edit));return;} ui.confirmRetire=d.retire==="ask"; render(); return; }
+ if(d.edit!==undefined&&isDir()){ui.edit=d.edit||null;ui.confirmRetire=false;ui.note="";render();const f=document.getElementById("fiche");if(f)f.scrollIntoView({block:"center"});return;}
+ if(d.retire&&isDir()){ if(d.retire==="yes"){guard(()=>retirePupil(ui.edit));return;} ui.confirmRetire=d.retire==="ask"; render(); return; }
  if(d.restore&&isDir()){guard(()=>restorePupil(d.restore));return;}
  if(d.nav){e.preventDefault();ui.view=d.nav;ui.edit=null;}
  else if(d.open){ui.pupil=d.open;ui.view=d.view;ui.open={};}
@@ -515,11 +516,11 @@ document.addEventListener("submit",e=>{
  }else if(f.id==="fannee"){guard(()=>createYear(f.querySelector("#al").value.trim()));}
  else if(f.id==="fedit"){
   const prenom=f.querySelector("#mp").value.trim(), nom=f.querySelector("#mn").value.trim(), lv=f.querySelector("#ml").value;
-  if(prenom&&nom&&CYCLE[lv]&&pupil(ui.edit)) guard(()=>editPupil(ui.edit,prenom,nom,lv));
+  if(isDir()&&prenom&&nom&&CYCLE[lv]&&pupil(ui.edit)) guard(()=>editPupil(ui.edit,prenom,nom,lv));
  }
  else if(f.id==="feleve"){
   const prenom=f.querySelector("#ep").value.trim(), nom=f.querySelector("#en").value.trim(), lv=f.querySelector("#el").value;
-  if(prenom&&nom&&CYCLE[lv]) guard(()=>addPupil(prenom,nom,lv));
+  if(isDir()&&prenom&&nom&&CYCLE[lv]) guard(()=>addPupil(prenom,nom,lv));
  }
 });
 window.addEventListener("beforeunload",e=>{if(pending||Object.keys(appTimers).length){e.preventDefault();e.returnValue="";}});
