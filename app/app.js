@@ -406,7 +406,7 @@ function planSheet(p,pl){
  const boxes=planBoxes(pl.debut,pl.fin), acts=pl.acts.map(actById).filter(Boolean);
  return `<div class="plansheet"><div class="phead">${ph(B_ELEVES,p.photo,"avatar xl","Photo de "+p.n)||`<span class="avatar xl vide" aria-hidden="true"></span>`}
  <div><div class="pname">${esc(p.prenom)}</div><div class="mute">${esc(p.n)} · ${p.lv}</div><div class="pper">Mon plan de travail · ${esc(periodLabel(pl.debut,pl.fin))}</div></div></div>
- ${acts.length?`<div class="pgrid">${acts.map(a=>`<div class="pcard">${ph(B_ACTS,a.photo,"","")||`<div class="noimg" aria-hidden="true"></div>`}<div class="nm">${esc(a.n)}</div><div class="boxes">${boxes.map(b=>`<span class="box">${b}</span>`).join("")}</div></div>`).join("")}</div>`
+ ${acts.length?`<div class="pgrid${acts.length>9?" c4":""}">${acts.map(a=>`<div class="pcard">${ph(B_ACTS,a.photo,"","")||`<div class="noimg" aria-hidden="true"></div>`}<div class="nm">${esc(a.n)}</div><div class="boxes">${boxes.map(b=>`<span class="box">${b}</span>`).join("")}</div></div>`).join("")}</div>`
   :`<p class="mute" style="margin-top:14px">Aucune activité dans ce plan pour l’instant.</p>`}</div>`;
 }
 function vPlan(){

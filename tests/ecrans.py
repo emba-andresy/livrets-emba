@@ -175,6 +175,14 @@ async def main():
         await pg.fill('#plf','2027-01-29'); await pg.dispatch_event('#plf','change'); await pg.fill('#pld','2027-01-11'); await pg.dispatch_event('#pld','change'); await pg.wait_for_timeout(300)
         check('autre période : dates enregistrées, 5 cases sans lettre', await pg.evaluate("[__T.plans[1].debut,__T.plans[1].fin]")==['2027-01-11','2027-01-29'] and await pg.evaluate("[...document.querySelectorAll('.pcard:first-child .box')].map(b=>b.textContent||'_').join('')")=='_____')
         await pg.pdf(path='/tmp/uit/plan.pdf',prefer_css_page_size=True)
+        # mise en page : 16 activités sur une page, 9 sur une page, 17 sur deux
+        import pypdf
+        for n,pages,cls in ((16,1,True),(9,1,False),(17,2,True),(32,2,True)):
+            await pg.evaluate("(n)=>{const pl=curPlan();const p=pupil(ui.pupil);pl.acts=Array.from({length:n},(_,i)=>DATA.acts[i%DATA.acts.length].id);render()}",n)
+            await pg.pdf(path=f'/tmp/uit/plan{n}.pdf',prefer_css_page_size=True)
+            np_=len(pypdf.PdfReader(f'/tmp/uit/plan{n}.pdf').pages); c4=await pg.evaluate("!!document.querySelector('.pgrid.c4')")
+            check(f'impression : {n} activités sur {pages} page(s)', np_==pages and c4==cls and len(await pg.query_selector_all('.pcard'))==n, [np_,c4])
+        await pg.evaluate("loadAll().then(render)"); await pg.wait_for_timeout(500)
         await pg.click('[data-pldel=ask]'); await pg.click('[data-pldel=yes]'); await pg.wait_for_timeout(400)
         check('plan supprimé, l’autre conservé', await pg.evaluate("__T.plans.length")==1)
         await pg.click('[data-nav=eleves]'); await pg.click('[data-gplans="6-12"]'); await pg.fill('#gd',pl['debut']); await pg.dispatch_event('#gd','change'); await pg.wait_for_timeout(300)
