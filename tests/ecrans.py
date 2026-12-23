@@ -55,6 +55,11 @@ async def main():
         n=await pg.evaluate("[__T.eleves.length,__T.inscriptions.length,__T.bulletins.length,__T.eleves.map(e=>e.ambiance).join()]")
         check('3 élèves ajoutés avec inscription, bulletin et ambiance', n[:3]==[3,3,3] and n[3]=='6-12,3-6,6-12', n)
         cam=await pg.evaluate("__T.eleves.find(e=>e.prenom==='Camille').id")
+        # tri de la liste
+        noms=lambda: pg.evaluate("[...document.querySelectorAll('th[scope=row]')].map(t=>t.innerText.trim()).join('|')")
+        n0=await noms()
+        await pg.click('[data-sort=classe]'); n1=await noms(); await pg.click('[data-sort=classe]'); n2=await noms(); await pg.click('[data-sort=nom]')
+        check('tri par niveau, croissant puis décroissant, dans chaque ambiance', n0=='Camille EXEMPLE|Jules EXEMPLE|Léa EXEMPLE' and n1=='Camille EXEMPLE|Jules EXEMPLE|Léa EXEMPLE' and n2=='Jules EXEMPLE|Camille EXEMPLE|Léa EXEMPLE' and await noms()==n0, [n0,n1,n2])
         # fiche élève : modification, changement de niveau, retrait, réintégration
         jul=await pg.evaluate("__T.eleves.find(e=>e.prenom==='Jules').id")
         await pg.click(f'[data-edit="{jul}"]'); await pg.fill('#mp','Julien'); await pg.select_option('#ml','CE2'); await pg.click('#fedit button[type=submit]'); await pg.wait_for_timeout(300)

@@ -27,7 +27,7 @@ let PUPILS=[], RETIRES=[]; // {id,n,prenom,nom,lv,amb}
 let DATA={grid:{C1:[],C2:[],C3:[]},acts:[]}, byCycle={}, byCode={};
 let store={status:{},bull:{},seuils:{},hist:{},plans:{}};
 let PROFILS=[], ALLACTS=[], MAXORDRE=0;
-const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:"",edit:null,confirmRetire:false,ptab:"annee",acy:"C2",asub:null,aedit:null,plan:null,psub:null,phide:false,pdel:false,gamb:null,gdate:null};
+const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:"",edit:null,confirmRetire:false,ptab:"annee",acy:"C2",asub:null,aedit:null,plan:null,psub:null,phide:false,sort:"nom",sdir:1,pdel:false,gamb:null,gdate:null};
 const isDir=()=>me&&me.role==="direction";
 
 /* ---------- outils ---------- */
@@ -271,8 +271,20 @@ function head(p,title,right){
 }
 function chipState(pid){const s=STATE[bull(pid).state];return `<span class="chip ${s[1]}">${s[0]}</span>`;}
 
+const LVORD=["TPS","PS","MS","GS","CP","CE1","CE2","CM1","CM2"], STORD={b:0,r:1,v:2};
+function sorted(list){
+ const nom=(a,b)=>a.nom.localeCompare(b.nom,"fr")||a.prenom.localeCompare(b.prenom,"fr");
+ const acq=p=>countAcq(p,byCycle[CYCLE[p.lv]].all);
+ const cmp={nom,classe:(a,b)=>LVORD.indexOf(a.lv)-LVORD.indexOf(b.lv)||nom(a,b),
+  acquis:(a,b)=>acq(a)-acq(b)||nom(a,b), statut:(a,b)=>STORD[bull(a.id).state]-STORD[bull(b.id).state]||nom(a,b)}[ui.sort]||nom;
+ return list.slice().sort((a,b)=>ui.sdir*cmp(a,b));
+}
+function sh(k,label){
+ const on=ui.sort===k;
+ return `<th scope="col" aria-sort="${on?(ui.sdir>0?"ascending":"descending"):"none"}"><button class="tri" data-sort="${k}" title="Trier par cette colonne">${label}<span aria-hidden="true">${on?(ui.sdir>0?" ▲":" ▼"):" ↕"}</span></button></th>`;
+}
 function vEleves(){
- const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr><th scope="col">Élève</th><th scope="col">Niveau</th><th scope="col">Activités acquises cette année</th><th scope="col">Bulletin du semestre</th><th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${list.map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all);
+ const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr>${sh("nom","Élève")}${sh("classe","Niveau")}${sh("acquis","Activités acquises cette année")}${sh("statut","Bulletin du semestre")}<th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${sorted(list).map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all);
   return `<tr><th scope="row"><span class="who">${ph(B_ELEVES,p.photo,"avatar","")||`<span class="avatar vide" aria-hidden="true"></span>`}${esc(p.n)}</span></th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${all.length?Math.round(100*a/all.length):0}%"></i></div><span>${a} / ${all.length}</span></div></td><td>${chipState(p.id)}</td>
   <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm pri" data-open="${p.id}" data-view="plan">Suivi et plan de travail</button><button class="btn sm bul" data-open="${p.id}" data-view="bulletin">Bulletin</button>${isDir()?`<button class="lien" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button>`:""}</span></td></tr>`;}).join("")}</tbody></table></div>`;
  const ambs=isDir()?["6-12","3-6"]:[me.ambiance];
@@ -699,6 +711,7 @@ document.addEventListener("click",e=>{
  if(d.gplans){ui.view="plans";ui.gamb=d.gplans;ui.gdate=null;ui.note="";render();window.scrollTo(0,0);return;}
  if(d.pphotodel&&isDir()){guard(()=>setPupilPhoto(d.pphotodel,null));return;}
  if(d.aphotodel&&isDir()){guard(()=>setActPhoto(d.aphotodel,null));return;}
+ if(d.sort){ if(ui.sort===d.sort) ui.sdir=-ui.sdir; else {ui.sort=d.sort;ui.sdir=1;} const y=window.scrollY; render(); window.scrollTo(0,y); return; }
  if(d.ptab){ui.ptab=d.ptab;ui.aedit=null;ui.note="";render();return;}
  if(d.aedit!==undefined&&isDir()){ui.aedit=d.aedit||null;ui.note="";render();const f=document.getElementById("factbox");if(f)f.scrollIntoView({block:"start"});return;}
  if(d.aarch&&isDir()&&ui.aedit&&ui.aedit!=="new"){guard(()=>archiveAct(ui.aedit,d.aarch==="1"));return;}
