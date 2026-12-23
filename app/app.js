@@ -438,6 +438,11 @@ function vPlan(){
   <button class="btn sm ${inp?"":"pri"} pltog" data-pltog="${a.id}" aria-pressed="${inp}">${inp?"✓ Au plan · retirer":"Ajouter au plan"}</button></div>`;}).join("");
  h+=`<div class="split noprint"><aside class="card side" aria-label="Rubriques">${side}</aside><section class="list"><div class="row between"><h2>${esc(ui.psub.split("|")[1])}</h2>
  <span class="row"><span class="mute small">${countAcq(p,all)} acquises sur ${all.length} · ★ palier · <i>italique</i> : entraînement</span><label class="small"><input type="checkbox" data-phide="1" ${ui.phide?"checked":""}> Masquer les acquises</label></span></div>${cards||`<p class="mute">Toutes les activités de cette rubrique sont acquises.</p>`}</section></div>`;
+ const hors=pl?pl.acts.map(actById).filter(x=>x&&x.cy!==CYCLE[p.lv]):[];
+ if(hors.length) h+=`<section class="list noprint"><div><h2>Activités d’un autre cycle dans ce plan</h2><p class="mute small" style="margin:2px 0 0">Elles figurent sur la feuille imprimée, mais ne comptent pas dans le suivi ni dans le bulletin du cycle de l’élève.</p></div>${hors.map(x=>{const st=status(p,x);
+  return `<div class="card act ${x.t} inplan">${ph(B_ACTS,x.photo,"thumb","")}<div class="n">${esc(x.n)} <span class="mute small">${CYNAME[x.cy]} · ${esc(x.sub)}</span></div>
+  <div class="seg" role="group" aria-label="Niveau">${STAT.map((l,i)=>`<button data-act="${x.id}" data-s="${i}" aria-pressed="${st===i}">${l}</button>`).join("")}</div>
+  <button class="btn sm pltog" data-pltog="${x.id}" aria-pressed="true">✓ Au plan · retirer</button></div>`;}).join("")}</section>`;
  if(pl) h+=`<h2 class="noprint">Feuille imprimée · ${pl.acts.length} activité${pl.acts.length>1?"s":""}</h2>`+planSheet(p,pl);
  return h;
 }
