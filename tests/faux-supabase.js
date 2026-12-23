@@ -30,6 +30,7 @@
  const storage={from:b=>({
   upload:async(path,blob,o)=>{window.__calls.push("upload "+b);if(window.__failUp&&window.__failUp(path))return {error:{message:"refus"}};(S[b]||(S[b]={}))[path]={size:blob.size,type:blob.type,opts:o};return {data:{path},error:null};},
   remove:async paths=>{window.__calls.push("remove "+b);for(const p of paths) if(S[b]) delete S[b][p];return {data:[],error:null};},
+  download:async path=>{window.__calls.push("download "+b);if(!(S[b]&&S[b][path]))return {data:null,error:{message:"absent"}};const c=document.createElement("canvas");c.width=64;c.height=40;const g=c.getContext("2d");g.fillStyle="#"+((path.length*2654435761>>>8)&0xffffff).toString(16).padStart(6,"0");g.fillRect(0,0,64,40);return {data:await new Promise(r=>c.toBlob(r,"image/jpeg")),error:null};},
   createSignedUrls:async paths=>({data:paths.map(p=>({path:p,signedUrl:(S[b]&&S[b][p])?"data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==#"+p:null})),error:null})})};
  window.supabase={createClient:()=>({storage,from:t=>new Q(t),auth:{
   getSession:async()=>({data:{session}}), getUser:async()=>({data:{user:session&&session.user}}),

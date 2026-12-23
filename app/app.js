@@ -59,16 +59,41 @@ async function run(q){const {data,error}=await q; if(error) throw error; return 
 const B_ELEVES="photos-eleves", B_ACTS="photos-activites";
 const urlCache={};
 function ph(bucket,path,cls,alt){return path?`<img class="${cls}" data-ph="${bucket}|${esc(path)}" alt="${esc(alt||"")}" ${urlCache[bucket+"|"+path]?`src="${urlCache[bucket+"|"+path]}"`:""}>`:"";}
+/* Les images sont téléchargées une fois et gardées en mémoire : elles ne périment pas tant que la page est ouverte. */
+let hydrating=null;
 async function hydrate(){
- const need={};
- for(const im of document.querySelectorAll("img[data-ph]")){const k=im.dataset.ph; if(urlCache[k]){if(!im.getAttribute("src")) im.src=urlCache[k];} else {const [b,pa]=k.split("|"); (need[b]||(need[b]=new Set())).add(pa);}}
- for(const b of Object.keys(need)){
-  const {data,error}=await sb.storage.from(b).createSignedUrls([...need[b]],3600);
-  if(error||!data) continue;
-  for(const d of data) if(d.signedUrl) urlCache[b+"|"+d.path]=d.signedUrl;
- }
- for(const im of document.querySelectorAll("img[data-ph]")){const u=urlCache[im.dataset.ph]; if(u&&!im.getAttribute("src")) im.src=u;}
+ const need=[];
+ for(const im of document.querySelectorAll("img[data-ph]")){const k=im.dataset.ph; if(urlCache[k]){if(im.getAttribute("src")!==urlCache[k]) im.src=urlCache[k];} else if(!need.includes(k)) need.push(k);}
+ if(!need.length) return;
+ let i=0;
+ const worker=async()=>{ while(i<need.length){ const k=need[i++], [b,pa]=k.split("|");
+   try{ const {data,error}=await sb.storage.from(b).download(pa); if(error||!data) continue; urlCache[k]=URL.createObjectURL(data);
+    for(const im of document.querySelectorAll("img[data-ph]")) if(im.dataset.ph===k) im.src=urlCache[k]; }catch(e){} } };
+ await Promise.all([1,2,3,4,5,6].map(worker));
 }
+function imagesReady(){
+ return Promise.all([...document.querySelectorAll("#app img[src]")].map(im=>im.complete?null:new Promise(r=>{im.onload=im.onerror=r;setTimeout(r,8000);})));
+}
+function fileName(){
+ const clean=t=>String(t).replace(/[\\/:*?"<>|]+/g," ").replace(/\s+/g," ").trim();
+ const p=pupil(ui.pupil);
+ if(ui.view==="plan"&&p){const pl=curPlan(); return clean(`Plan de travail_${p.prenom}_${p.nom}_${pl?pl.debut:iso(new Date())}`);}
+ if(ui.view==="plans") return clean(`Plans de travail_Ambiance ${ui.gamb}_${ui.gdate||workDay()}`);
+ if(ui.view==="apercu"&&p) return clean(`Livret_${p.prenom}_${p.nom}_S${SEM}_${YEAR.libelle}`);
+ return "Livrets EMBA";
+}
+async function printNow(){
+ ui.busy="Préparation de l’impression…"; const btn=document.querySelector("[data-print]"); if(btn){btn.disabled=true;btn.textContent="Préparation…";}
+ await hydrate(); await imagesReady();
+ const manque=[...document.querySelectorAll("#app img[data-ph]")].filter(im=>!(im.complete&&im.naturalWidth>0)).length;
+ ui.busy="";
+ document.title=fileName();
+ if(manque){ui.note=`${manque} photo${manque>1?"s n’ont":" n’a"} pas pu être chargée${manque>1?"s":""} : vérifiez la connexion avant d’imprimer.`; render(); return;}
+ render(); await imagesReady();
+ window.print();
+}
+window.addEventListener("beforeprint",()=>{document.title=fileName();});
+window.addEventListener("afterprint",()=>{document.title="Livrets EMBA";});
 function shrink(file,max,quality){
  return new Promise((res,rej)=>{
   const img=new Image(), u=URL.createObjectURL(file);
@@ -83,10 +108,12 @@ async function putPhoto(bucket,path,file,max){
  const blob=await shrink(file,max,0.82);
  const {error}=await sb.storage.from(bucket).upload(path,blob,{upsert:true,contentType:"image/jpeg",cacheControl:"3600"});
  if(error) throw error;
+ if(urlCache[bucket+"|"+path]) URL.revokeObjectURL(urlCache[bucket+"|"+path]);
  delete urlCache[bucket+"|"+path];
 }
 async function dropPhoto(bucket,path){
  const {error}=await sb.storage.from(bucket).remove([path]); if(error) throw error;
+ if(urlCache[bucket+"|"+path]) URL.revokeObjectURL(urlCache[bucket+"|"+path]);
  delete urlCache[bucket+"|"+path];
 }
 
@@ -227,7 +254,7 @@ function render(){
   if(["activites","bulletin","apercu","plan"].includes(ui.view)&&!pupil(ui.pupil)) ui.view="eleves";
   h=({eleves:vEleves,activites:vActivites,bulletin:vBulletin,apercu:vApercu,relecture:vRelecture,param:vParam,plan:vPlan,plans:vPlansGroupe})[ui.view]();
  }
- app.innerHTML=err+h;
+ app.innerHTML=`<table class="pp"><thead><tr><td></td></tr></thead><tbody><tr><td>${err+h}</td></tr></tbody><tfoot><tr><td></td></tr></tfoot></table>`;
  hydrate();
 }
 function vLogin(){
@@ -667,7 +694,7 @@ document.addEventListener("click",e=>{
  if(ui.err&&!broken&&!d.reload) ui.err="";
  if(t.id==="sortir"){sb.auth.signOut().then(()=>{me=null;YEAR=null;SEMROW=null;PUPILS=[];ui.phase="login";ui.note="";ui.err="";render();});return;}
  if(d.reload){location.reload();return;}
- if(d.print){window.print();return;}
+ if(d.print){printNow();return;}
  if(d.import&&isDir()&&!DATA.acts.length&&!ALLACTS.length){ui.busy="Lecture du classeur…";ui.note="";render();guard(importRef);return;}
  if(d.closesem){ if(d.closesem==="yes"){guard(closeSem);return;} ui.confirmClose=d.closesem==="ask"; render(); return; }
  if(d.plnew&&pupil(ui.pupil)){const [a,b]=d.plnew.split("|");guard(()=>newPlan(ui.pupil,a,b));return;}
