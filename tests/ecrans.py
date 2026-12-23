@@ -81,7 +81,7 @@ async def main():
         check('fichier non image refusé avec un message', 'pas une image lisible' in await txt() and await pg.evaluate("Object.keys(__S['photos-eleves']).length")==0, (await txt())[:160])
         await pg.evaluate("document.querySelector('.err')&&document.querySelector('.err').remove()")
         # activités
-        await pg.click(f'[data-open="{cam}"][data-view=activites]')
+        await pg.click(f'[data-open="{cam}"][data-view=plan]')
         btns=await pg.query_selector_all('[data-act][data-s="2"]')
         for x in range(3):
             btns=await pg.query_selector_all('[data-act][data-s="2"]'); await btns[x].click()
@@ -144,17 +144,18 @@ async def main():
         check('photo d’activité enregistrée', await pg.evaluate("[!!__S['photos-activites']['A0001.jpg'],__T.activites.find(a=>a.id==='A0001').photo]")==[True,'A0001.jpg'])
         await pg.set_input_files('#lot',[{'name':'a0002.JPG','mimeType':'image/jpeg','buffer':png(800,500,'#693')},{'name':'A0003.png','mimeType':'image/png','buffer':png(800,500,'#963')},{'name':'vacances.png','mimeType':'image/png','buffer':png(50,50,'#000')}]); await pg.wait_for_timeout(1500)
         t1=await txt(); check('import en lot : 2 photos rattachées par nom de fichier, 1 fichier signalé inconnu', '2 photos importées sur 3' in t1 and 'vacances.png' in t1 and await pg.evaluate("Object.keys(__S['photos-activites']).sort().join()")=='A0001.jpg,A0002.jpg,A0003.jpg', t1[:300])
-        await pg.click('[data-nav=eleves]'); await pg.click(f'[data-open="{cam}"][data-view=activites]'); await pg.wait_for_timeout(400)
+        await pg.click('[data-nav=eleves]'); await pg.click(f'[data-open="{cam}"][data-view=plan]'); await pg.wait_for_timeout(400)
         n=await pg.evaluate("[...document.querySelectorAll('.act img.thumb')].filter(i=>i.getAttribute('src')).length"); check('vignettes visibles pendant la saisie des activités', n==3, n)
         # plan de travail
         await pg.click('[data-nav=eleves]'); await pg.click(f'[data-open="{cam}"][data-view=bulletin]'); await pg.click('[data-view=plan]')
-        check('plan : aucun plan au départ, création proposée', 'Premier plan de Camille' in await txt(), (await txt())[:200])
+        check('plan : aucun plan au départ, création proposée', 'n’a pas encore de plan' in await txt(), (await txt())[:200])
         await pg.click('[data-plnew] >> nth=0'); await pg.wait_for_timeout(400)
         pl=await pg.evaluate("__T.plans[0]"); import datetime as _d
         d0=_d.date.fromisoformat(pl['debut']); d1=_d.date.fromisoformat(pl['fin'])
         check('plan créé du lundi au vendredi', d0.weekday()==0 and (d1-d0).days==4 and pl['eleve_id']==cam, pl)
         n0=len(await pg.query_selector_all('[data-pltog]'))
-        check('activités acquises masquées par défaut (rubrique Arts : 9 dont 3 acquises)', n0==6, n0)
+        await pg.check('[data-phide]'); n1=len(await pg.query_selector_all('[data-pltog]')); await pg.uncheck('[data-phide]')
+        check('même page : statut et plan côte à côte ; 9 activités, 6 une fois les acquises masquées', n0==9 and n1==6 and len(await pg.query_selector_all('[data-act][data-s="2"]'))==9, [n0,n1])
         await pg.click('[data-pltog="A0004"]'); await pg.click('[data-pltog="A0005"]'); await pg.click('[data-psub="Autres activités|Activités logiques"]'); await pg.click('[data-pltog] >> nth=0'); await pg.wait_for_timeout(400)
         r=await pg.evaluate("__T.plan_activites.map(x=>x.activite_id).join()"); check('3 activités ajoutées au plan et enregistrées', r.startswith('A0004,A0005,') and r.count(',')==2, r)
         t2=await pg.inner_text('.plansheet'); check('feuille : prénom, période, 3 cartes, 5 cases par carte', 'Camille' in t2 and 'Mon plan de travail · Du lundi' in t2 and await pg.evaluate("[document.querySelectorAll('.pcard').length,document.querySelectorAll('.pcard .box').length,[...document.querySelectorAll('.pcard:first-child .box')].map(b=>b.textContent).join('')]")==[3,15,'LMMJV'], t2[:200])
@@ -173,6 +174,12 @@ async def main():
         check('plan supprimé, l’autre conservé', await pg.evaluate("__T.plans.length")==1)
         await pg.click('[data-nav=eleves]'); await pg.click('[data-gplans="6-12"]'); await pg.fill('#gd',pl['debut']); await pg.dispatch_event('#gd','change'); await pg.wait_for_timeout(300)
         t3=await txt(); check('impression groupée : 1 plan, les élèves sans plan sont nommés', '1 plan à imprimer' in t3 and 'Chaque élève a son propre plan' in t3 and 'Sans plan à cette date' in t3 and len(await pg.query_selector_all('.plansheet'))==1, t3[:260])
+        await pg.click('[data-nav=eleves]'); await pg.click(f'[data-open="{jul}"][data-view=plan]'); np=await pg.evaluate("__T.plans.length")
+        await pg.click('[data-pltog] >> nth=1'); await pg.wait_for_timeout(500)
+        r=await pg.evaluate(f"(()=>{{const p=__T.plans.filter(x=>x.eleve_id==='{jul}');return [__T.plans.length,p.length,p[0]&&__T.plan_activites.filter(a=>a.plan_id===p[0].id).length]}})()")
+        check('ajout au plan sans plan existant : le plan de la semaine se crée tout seul', r==[np+1,1,1], r)
+        await (await pg.query_selector_all('[data-act][data-s="1"]'))[1].click(); await pg.wait_for_timeout(300)
+        check('statut saisi depuis la même page', await pg.evaluate(f"__T.statuts.filter(x=>x.eleve_id==='{jul}'&&x.statut===1).length")==1)
         await pg.click('[data-nav=eleves]'); check('activité archivée : plus comptée pour les élèves', '/ 622' in await txt(), (await txt())[:200])
         await pg.click('[data-nav=param]')
         # rechargement : tout revient de la base
@@ -180,7 +187,7 @@ async def main():
         await pg.click('#sortir'); await pg.wait_for_selector('#flogin'); await login('edu@e.fr','x2')
         t=await txt(); check('éduc 3-6 : rubrique de son ambiance seulement', 'Ambiance 3-6' in t and 'Ambiance 6-12' not in t, t[:200])
         check('éduc : pas de menu direction', 'Paramétrage' not in await pg.inner_text('#nav'))
-        n=await pg.evaluate("[document.querySelectorAll('#feleve').length,document.querySelectorAll('[data-edit]').length,document.querySelectorAll('[data-open]').length]"); check('éduc : ni ajout ni modification d’élève, mais accès au plan, au suivi et au bulletin', n[0]==0 and n[1]==0 and n[2]==3, n)
+        n=await pg.evaluate("[document.querySelectorAll('#feleve').length,document.querySelectorAll('[data-edit]').length,document.querySelectorAll('[data-open]').length]"); check('éduc : ni ajout ni modification d’élève, mais accès au plan, au suivi et au bulletin', n[0]==0 and n[1]==0 and n[2]==2, n)
         await pg.click('#sortir'); await pg.wait_for_selector('#flogin'); await login('dir@e.fr','x1')
         await pg.click(f'[data-open="{cam}"][data-view=bulletin]')
         check('après reconnexion : bulletin validé relu depuis la base', 'validé et verrouillé' in await txt())
@@ -193,7 +200,7 @@ async def main():
         check('livret S2 : les positions du S1 restent affichées', cells>=68, cells)
         await pg.click('[data-nav=eleves]'); check('acquis conservés du S1 au S2', '3 / 622' in await txt(), (await txt())[:300]); await pg.click(f'[data-open="{cam}"][data-view=bulletin]')
         # panne d'enregistrement
-        await pg.click('[data-view=activites]'); await pg.evaluate("void (window.__fail=function(q){return q.op==='upsert'&&q.t==='statuts'})")
+        await pg.click('[data-view=plan]'); await pg.evaluate("void (window.__fail=function(q){return q.op==='upsert'&&q.t==='statuts'})")
         await (await pg.query_selector('[data-act][data-s="1"]')).click(); await pg.wait_for_timeout(300)
         check('panne : message clair et indicateur', 'n’a pas abouti' in await txt() and await pg.inner_text('#sync')=='Non enregistré', await pg.inner_text('#sync'))
         pass

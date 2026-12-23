@@ -27,7 +27,7 @@ let PUPILS=[], RETIRES=[]; // {id,n,prenom,nom,lv,amb}
 let DATA={grid:{C1:[],C2:[],C3:[]},acts:[]}, byCycle={}, byCode={};
 let store={status:{},bull:{},seuils:{},hist:{},plans:{}};
 let PROFILS=[], ALLACTS=[], MAXORDRE=0;
-const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:"",edit:null,confirmRetire:false,ptab:"annee",acy:"C2",asub:null,aedit:null,plan:null,psub:null,pall:false,pdel:false,gamb:null,gdate:null};
+const ui={view:"eleves",pupil:null,sub:null,disc:null,open:{},amb:"6-12",note:"",err:"",phase:"boot",confirmClose:false,busy:"",edit:null,confirmRetire:false,ptab:"annee",acy:"C2",asub:null,aedit:null,plan:null,psub:null,phide:false,pdel:false,gamb:null,gdate:null};
 const isDir=()=>me&&me.role==="direction";
 
 /* ---------- outils ---------- */
@@ -251,8 +251,9 @@ function render(){
  else if(ui.phase==="sansref") h=isDir()?vParam():`<section class="card pad"><h1>Référentiels à charger</h1><p>La direction doit d’abord charger les grilles et les activités.</p></section>`;
  else{
   if((ui.view==="relecture"||ui.view==="param")&&!isDir()) ui.view="eleves";
-  if(["activites","bulletin","apercu","plan"].includes(ui.view)&&!pupil(ui.pupil)) ui.view="eleves";
-  h=({eleves:vEleves,activites:vActivites,bulletin:vBulletin,apercu:vApercu,relecture:vRelecture,param:vParam,plan:vPlan,plans:vPlansGroupe})[ui.view]();
+  if(ui.view==="activites") ui.view="plan";
+  if(["bulletin","apercu","plan"].includes(ui.view)&&!pupil(ui.pupil)) ui.view="eleves";
+  h=({eleves:vEleves,bulletin:vBulletin,apercu:vApercu,relecture:vRelecture,param:vParam,plan:vPlan,plans:vPlansGroupe})[ui.view]();
  }
  app.innerHTML=`<table class="pp"><thead><tr><td></td></tr></thead><tbody><tr><td>${err+h}</td></tr></tbody><tfoot><tr><td></td></tr></tfoot></table>`;
  hydrate();
@@ -266,14 +267,14 @@ function vLogin(){
 }
 function head(p,title,right){
  return `<div class="row between end noprint"><div><p class="mute" style="margin:0"><a href="#" data-nav="eleves">Élèves</a> › ${esc(p.n)} · ${p.lv}</p><h1>${title}</h1></div>${ph(B_ELEVES,p.photo,"avatar lg","Photo de "+p.n)}<div class="row">${right}</div></div>
- <div class="tabs"><button data-view="plan" aria-pressed="${ui.view==="plan"}">Plan de travail</button><button data-view="activites" aria-pressed="${ui.view==="activites"}">Suivi des activités</button><button data-view="bulletin" aria-pressed="${ui.view==="bulletin"}">Bulletin</button><button data-view="apercu" aria-pressed="${ui.view==="apercu"}">Aperçu du livret</button></div>`;
+ <div class="tabs"><button data-view="plan" aria-pressed="${ui.view==="plan"}">Suivi et plan de travail</button><button data-view="bulletin" aria-pressed="${ui.view==="bulletin"}">Bulletin</button><button data-view="apercu" aria-pressed="${ui.view==="apercu"}">Aperçu du livret</button></div>`;
 }
 function chipState(pid){const s=STATE[bull(pid).state];return `<span class="chip ${s[1]}">${s[0]}</span>`;}
 
 function vEleves(){
  const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr><th scope="col">Élève</th><th scope="col">Niveau</th><th scope="col">Activités acquises cette année</th><th scope="col">Bulletin du semestre</th><th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${list.map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all);
   return `<tr><th scope="row"><span class="who">${ph(B_ELEVES,p.photo,"avatar","")||`<span class="avatar vide" aria-hidden="true"></span>`}${esc(p.n)}</span></th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${all.length?Math.round(100*a/all.length):0}%"></i></div><span>${a} / ${all.length}</span></div></td><td>${chipState(p.id)}</td>
-  <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm pri" data-open="${p.id}" data-view="plan">Plan de travail</button><button class="btn sm pri" data-open="${p.id}" data-view="activites">Suivi des activités</button><button class="btn sm bul" data-open="${p.id}" data-view="bulletin">Bulletin</button>${isDir()?`<button class="lien" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button>`:""}</span></td></tr>`;}).join("")}</tbody></table></div>`;
+  <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm pri" data-open="${p.id}" data-view="plan">Suivi et plan de travail</button><button class="btn sm bul" data-open="${p.id}" data-view="bulletin">Bulletin</button>${isDir()?`<button class="lien" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button>`:""}</span></td></tr>`;}).join("")}</tbody></table></div>`;
  const ambs=isDir()?["6-12","3-6"]:[me.ambiance];
  const lvls=ambs.flatMap(a=>AMB_LEVELS[a]);
  let h=`<div><h1>Élèves</h1><p class="mute" style="margin:4px 0 0">${PUPILS.length} élève${PUPILS.length>1?"s":""} · année ${esc(YEAR.libelle)}</p></div>`;
@@ -302,20 +303,6 @@ function vEleves(){
  <button class="btn pri" type="submit">Ajouter</button></form></section>`;
  if(isDir()&&RETIRES.length) h+=`<section class="card pad"><h2>Élèves retirés de la liste</h2><div class="wrap" style="margin-top:6px"><table><tbody>${RETIRES.map(r=>`<tr><th scope="row">${esc(r.n)}</th><td>Ambiance ${r.amb}</td><td style="text-align:right"><button class="btn sm" data-restore="${r.id}">Réintégrer</button></td></tr>`).join("")}</tbody></table></div></section>`;
  return h;
-}
-
-function vActivites(){
- const p=pupil(ui.pupil), C=byCycle[CYCLE[p.lv]];
- if(!ui.sub||!C.subs[ui.sub]) ui.sub=Object.keys(C.subs)[0];
- let side="",last="";
- for(const k of Object.keys(C.subs)){const [d,s]=k.split("|"); if(d!==last){side+=`<h3>${esc(d)}</h3>`;last=d;}
-  side+=`<button data-sub="${esc(k)}" aria-pressed="${k===ui.sub}"><b style="font-weight:inherit">${esc(s)}</b><span>${countAcq(p,C.subs[k])}/${C.subs[k].length}</span></button>`;}
- const list=C.subs[ui.sub], lock=locked(p.id);
- const cards=list.map(a=>{const st=status(p,a);
-  return `<div class="card act ${a.t}">${ph(B_ACTS,a.photo,"thumb","")}<div class="n">${a.t==="P"?"★ ":""}${esc(a.n)}</div><div class="seg" role="group" aria-label="Niveau">${STAT.map((l,i)=>`<button data-act="${a.id}" data-s="${i}" aria-pressed="${st===i}">${l}</button>`).join("")}</div></div>`;}).join("");
- return head(p,"Suivi des activités",chipState(p.id))+
- (lock?`<p class="msg">Le bulletin de ce semestre est ${bull(p.id).state==="v"?"validé":"en relecture"} : la saisie reste possible, mais elle ne modifiera plus ce bulletin.</p>`:"")+
- `<div class="split"><aside class="card side" aria-label="Rubriques">${side}</aside><section class="list"><div class="row between"><h2>${esc(ui.sub.split("|")[1])}</h2><span class="mute small">${countAcq(p,list)} acquises sur ${list.length} · ★ palier · <i>italique</i> : entraînement</span></div>${cards}</section></div>`;
 }
 
 function lineHtml(p,l,lock){
@@ -414,31 +401,32 @@ function vPlan(){
  const p=pupil(ui.pupil), list=plansOf(p.id), C=byCycle[CYCLE[p.lv]];
  let pl=list.find(x=>x.id===ui.plan); if(!pl){pl=list[0]||null;ui.plan=pl?pl.id:null;}
  const [w0a,w0b]=weekOf(0), [w1a,w1b]=weekOf(1), day=workDay();
- let h=head(p,"Plan de travail",pl?`<button class="btn" data-print="1">Imprimer ce plan</button>`:"");
+ let h=head(p,"Suivi des activités et plan de travail",chipState(p.id)+(pl?`<button class="btn" data-print="1">Imprimer le plan</button>`:""));
  if(ui.note) h+=`<p class="msg noprint" role="status">${esc(ui.note)}</p>`;
- h+=`<section class="card pad noprint"><h2>${list.length?"Plans de "+esc(p.prenom):"Premier plan de "+esc(p.prenom)}</h2>
- ${list.length?`<div class="field" style="max-width:520px"><label for="plsel">Plan affiché</label><select id="plsel" class="in" data-plsel="1">${list.map(x=>`<option value="${x.id}" ${pl&&x.id===pl.id?"selected":""}>${esc(periodLabel(x.debut,x.fin))} · ${x.acts.length} activité${x.acts.length>1?"s":""}</option>`).join("")}</select></div>`:`<p class="mute" style="margin:4px 0 0">Choisissez la période, puis ajoutez les activités.</p>`}
- <div class="row" style="margin-top:12px"><span class="small"><b>Nouveau plan :</b></span><button class="btn sm" data-plnew="${w0a}|${w0b}">Semaine du ${esc(FJ.format(pdate(w0a)))}</button><button class="btn sm" data-plnew="${w1a}|${w1b}">Semaine suivante</button><button class="btn sm" data-plnew="${day}|${day}">Une journée (${esc(FJ.format(pdate(day)))})</button></div>
- <p class="mute small" style="margin:8px 0 0">Les dates se modifient ensuite librement, pour une journée ou toute autre période.</p></section>`;
- if(!pl) return h;
- const prev=list.find(x=>x.id!==pl.id&&x.debut<=pl.debut&&x.acts.length);
- h+=`<section class="card pad noprint"><h2>Période et réglages</h2><div class="grid2" style="margin-top:6px">
+ if(locked(p.id)) h+=`<p class="msg noprint">Le bulletin de ce semestre est ${bull(p.id).state==="v"?"validé":"en relecture"} : le suivi reste possible, mais il ne modifiera plus ce bulletin.</p>`;
+ const prev=pl&&list.find(x=>x.id!==pl.id&&x.debut<=pl.debut&&x.acts.length);
+ h+=`<section class="card pad noprint"><h2>Plan de travail</h2>
+ ${list.length?`<div class="grid2" style="margin-top:6px"><div class="field" style="flex:1 1 300px"><label for="plsel">Plan affiché</label><select id="plsel" class="in" data-plsel="1">${list.map(x=>`<option value="${x.id}" ${pl&&x.id===pl.id?"selected":""}>${esc(periodLabel(x.debut,x.fin))} · ${x.acts.length} activité${x.acts.length>1?"s":""}</option>`).join("")}</select></div>
  <div class="field"><label for="pld">Début</label><input type="date" id="pld" data-pldate="debut" value="${pl.debut}"></div>
- <div class="field"><label for="plf">Fin</label><input type="date" id="plf" data-pldate="fin" value="${pl.fin}"></div>
- ${prev?`<button class="btn" data-plcopy="${prev.id}">Reprendre le plan précédent</button>`:""}
- ${ui.pdel?`<span class="msg" style="padding:6px 10px">Supprimer ce plan ? <button class="btn sm pri" data-pldel="yes">Confirmer</button> <button class="btn sm" data-pldel="no">Annuler</button></span>`:`<button class="btn" data-pldel="ask">Supprimer ce plan</button>`}</div>
- ${prev?`<p class="mute small" style="margin:8px 0 0">La reprise ajoute les activités du plan précédent qui ne sont pas encore acquises.</p>`:""}</section>`;
+ <div class="field"><label for="plf">Fin</label><input type="date" id="plf" data-pldate="fin" value="${pl.fin}"></div></div>`
+  :`<p class="mute" style="margin:4px 0 0">${esc(p.prenom)} n’a pas encore de plan. Créez-en un ci-dessous, ou cliquez directement sur « Ajouter au plan » à côté d’une activité : le plan de la semaine se crée tout seul.</p>`}
+ <div class="row" style="margin-top:12px"><span class="small"><b>Nouveau plan :</b></span><button class="btn sm" data-plnew="${w0a}|${w0b}">Semaine du ${esc(FJ.format(pdate(w0a)))}</button><button class="btn sm" data-plnew="${w1a}|${w1b}">Semaine suivante</button><button class="btn sm" data-plnew="${day}|${day}">Une journée (${esc(FJ.format(pdate(day)))})</button>
+ ${prev?`<button class="btn sm" data-plcopy="${prev.id}" title="Ajoute les activités du plan précédent qui ne sont pas encore acquises">Reprendre le plan précédent</button>`:""}
+ ${pl?(ui.pdel?`<span class="msg" style="padding:6px 10px">Supprimer ce plan ? <button class="btn sm pri" data-pldel="yes">Confirmer</button> <button class="btn sm" data-pldel="no">Annuler</button></span>`:`<button class="lien" data-pldel="ask">Supprimer ce plan</button>`):""}</div>
+ <p class="mute small" style="margin:8px 0 0">Les dates se modifient librement, pour une journée ou toute autre période.</p></section>`;
  if(!ui.psub||!C.subs[ui.psub]) ui.psub=Object.keys(C.subs)[0];
  let side="",last="";
  for(const k of Object.keys(C.subs)){const [d,sb2]=k.split("|"); if(d!==last){side+=`<h3>${esc(d)}</h3>`;last=d;}
-  const n=C.subs[k].filter(a=>pl.acts.includes(a.id)).length;
-  side+=`<button data-psub="${esc(k)}" aria-pressed="${k===ui.psub}"><b style="font-weight:inherit">${esc(sb2)}</b><span>${n?n+" au plan":""}</span></button>`;}
- const all=C.subs[ui.psub], shown=all.filter(a=>ui.pall||status(p,a)!==2||pl.acts.includes(a.id));
- const cards=shown.map(a=>{const st=status(p,a), inp=pl.acts.includes(a.id);
-  return `<div class="card act ${a.t}">${ph(B_ACTS,a.photo,"thumb","")}<div class="n">${a.t==="P"?"★ ":""}${esc(a.n)} <span class="chip ${st===2?"v":st===1?"r":"w"}">${STAT[st]}</span></div><button class="btn sm ${inp?"":"pri"}" data-pltog="${a.id}" aria-pressed="${inp}">${inp?"Retirer du plan":"Ajouter au plan"}</button></div>`;}).join("");
+  const n=pl?C.subs[k].filter(a=>pl.acts.includes(a.id)).length:0;
+  side+=`<button data-psub="${esc(k)}" aria-pressed="${k===ui.psub}"><b style="font-weight:inherit">${esc(sb2)}</b><span>${countAcq(p,C.subs[k])}/${C.subs[k].length}${n?" · "+n+" au plan":""}</span></button>`;}
+ const all=C.subs[ui.psub], shown=all.filter(a=>!ui.phide||status(p,a)!==2||(pl&&pl.acts.includes(a.id)));
+ const cards=shown.map(a=>{const st=status(p,a), inp=!!pl&&pl.acts.includes(a.id);
+  return `<div class="card act ${a.t}${inp?" inplan":""}">${ph(B_ACTS,a.photo,"thumb","")}<div class="n">${a.t==="P"?"★ ":""}${esc(a.n)}</div>
+  <div class="seg" role="group" aria-label="Niveau">${STAT.map((l,i)=>`<button data-act="${a.id}" data-s="${i}" aria-pressed="${st===i}">${l}</button>`).join("")}</div>
+  <button class="btn sm ${inp?"":"pri"} pltog" data-pltog="${a.id}" aria-pressed="${inp}">${inp?"✓ Au plan · retirer":"Ajouter au plan"}</button></div>`;}).join("");
  h+=`<div class="split noprint"><aside class="card side" aria-label="Rubriques">${side}</aside><section class="list"><div class="row between"><h2>${esc(ui.psub.split("|")[1])}</h2>
- <label class="small"><input type="checkbox" data-pall="1" ${ui.pall?"checked":""}> Afficher aussi les activités acquises</label></div>${cards||`<p class="mute">Toutes les activités de cette rubrique sont acquises.</p>`}</section></div>`;
- h+=`<h2 class="noprint">Feuille imprimée · ${pl.acts.length} activité${pl.acts.length>1?"s":""}</h2>`+planSheet(p,pl);
+ <span class="row"><span class="mute small">${countAcq(p,all)} acquises sur ${all.length} · ★ palier · <i>italique</i> : entraînement</span><label class="small"><input type="checkbox" data-phide="1" ${ui.phide?"checked":""}> Masquer les acquises</label></span></div>${cards||`<p class="mute">Toutes les activités de cette rubrique sont acquises.</p>`}</section></div>`;
+ if(pl) h+=`<h2 class="noprint">Feuille imprimée · ${pl.acts.length} activité${pl.acts.length>1?"s":""}</h2>`+planSheet(p,pl);
  return h;
 }
 function vPlansGroupe(){
@@ -699,7 +687,11 @@ document.addEventListener("click",e=>{
  if(d.closesem){ if(d.closesem==="yes"){guard(closeSem);return;} ui.confirmClose=d.closesem==="ask"; render(); return; }
  if(d.plnew&&pupil(ui.pupil)){const [a,b]=d.plnew.split("|");guard(()=>newPlan(ui.pupil,a,b));return;}
  if(d.pldel){ if(d.pldel==="yes"&&curPlan()){guard(()=>deletePlan(ui.pupil,ui.plan));return;} ui.pdel=d.pldel==="ask"; render(); return; }
- if(d.pltog&&curPlan()){const pl=curPlan(); if(pl.acts.includes(d.pltog)) planRemove(pl,d.pltog); else planAdd(pl,[d.pltog]); ui.note=""; const y=window.scrollY; render(); window.scrollTo(0,y); return;}
+ if(d.pltog&&pupil(ui.pupil)){
+  const y=window.scrollY, id=d.pltog, pl=curPlan();
+  if(pl){ if(pl.acts.includes(id)) planRemove(pl,id); else planAdd(pl,[id]); ui.note=""; render(); window.scrollTo(0,y); return; }
+  const [a,b]=weekOf(0); guard(async()=>{await newPlan(ui.pupil,a,b); planAdd(curPlan(),[id]);}).then(()=>window.scrollTo(0,y)); return;
+ }
  if(d.plcopy&&curPlan()){const pl=curPlan(), src=(store.plans[ui.pupil]||[]).find(x=>x.id===d.plcopy), p=pupil(ui.pupil);
   const n=src?planAdd(pl,src.acts.filter(id=>{const a=actById(id);return a&&!a.arch&&status(p,a)!==2;})):0;
   ui.note=n?`${n} activité${n>1?"s":""} reprise${n>1?"s":""} du plan précédent.`:"Rien à reprendre : les activités du plan précédent sont acquises ou déjà dans ce plan."; render(); return;}
@@ -747,7 +739,7 @@ document.addEventListener("change",e=>{
   return;
  }
  if(d.plsel){ui.plan=t.value;ui.pdel=false;ui.note="";render();return;}
- if(d.pall){ui.pall=t.checked;render();return;}
+ if(d.phide){ui.phide=t.checked;const y=window.scrollY;render();window.scrollTo(0,y);return;}
  if(d.gdate){ui.gdate=t.value||null;render();return;}
  if(d.pldate&&curPlan()){
   const pl=curPlan(), v=t.value; if(!v){t.value=pl[d.pldate];return;}
