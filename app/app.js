@@ -135,6 +135,8 @@ function setStatus(p,a,v){
  push(()=>run(sb.from("statuts").upsert({eleve_id:p.id,activite_id:a.id,annee_id:YEAR.id,statut:v,modifie_le:new Date().toISOString(),modifie_par:me.id},{onConflict:"eleve_id,activite_id,annee_id"})));
 }
 function countAcq(p,list){let n=0;for(const a of list) if(status(p,a)===2) n++;return n;}
+function countEnc(p,list){let n=0;for(const a of list) if(status(p,a)===1) n++;return n;}
+const plur=(n,s)=>n+" "+s+(n>1?"s":"");
 function proposal(p,line){
  if(!line.auto) return null;
  const acts=byCode[line.c]||[]; if(!acts.length) return null;
@@ -284,8 +286,8 @@ function sh(k,label){
  return `<th scope="col" aria-sort="${on?(ui.sdir>0?"ascending":"descending"):"none"}"><button class="tri" data-sort="${k}" title="Trier par cette colonne">${label}<span aria-hidden="true">${on?(ui.sdir>0?" ▲":" ▼"):" ↕"}</span></button></th>`;
 }
 function vEleves(){
- const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr>${sh("nom","Élève")}${sh("classe","Niveau")}${sh("acquis","Activités acquises cette année")}${sh("statut","Bulletin du semestre")}<th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${sorted(list).map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all);
-  return `<tr><th scope="row"><span class="who">${ph(B_ELEVES,p.photo,"avatar","")||`<span class="avatar vide" aria-hidden="true"></span>`}${esc(p.n)}</span></th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${all.length?Math.round(100*a/all.length):0}%"></i></div><span>${a} / ${all.length}</span></div></td><td>${chipState(p.id)}</td>
+ const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr>${sh("nom","Élève")}${sh("classe","Niveau")}${sh("acquis","Avancement cette année")}${sh("statut","Bulletin du semestre")}<th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${sorted(list).map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all),e=countEnc(p,all),lp=plansOf(p.id)[0],np=lp?lp.acts.length:0,pc=x=>all.length&&x?Math.max(1,Math.round(100*x/all.length)):0;
+  return `<tr><th scope="row"><span class="who">${ph(B_ELEVES,p.photo,"avatar","")||`<span class="avatar vide" aria-hidden="true"></span>`}${esc(p.n)}</span></th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${pc(a)}%"></i><i class="enc" style="width:${pc(e)}%"></i></div><span>${a} / ${all.length}</span></div><div class="avc"><span><i class="pt acq"></i>${plur(a,"acquise")}</span><span><i class="pt enc"></i>${e} en cours</span><span title="${lp?esc(periodLabel(lp.debut,lp.fin)):"Aucun plan de travail"}"><i class="pt pln"></i>${lp?np+" au dernier plan":"pas de plan"}</span></div></td><td>${chipState(p.id)}</td>
   <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm pri" data-open="${p.id}" data-view="plan">Suivi et plan de travail</button><button class="btn sm bul" data-open="${p.id}" data-view="bulletin">Bulletin</button>${isDir()?`<button class="lien" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button>`:""}</span></td></tr>`;}).join("")}</tbody></table></div>`;
  const ambs=isDir()?["6-12","3-6"]:[me.ambiance];
  const lvls=ambs.flatMap(a=>AMB_LEVELS[a]);
@@ -430,14 +432,14 @@ function vPlan(){
  let side="",last="";
  for(const k of Object.keys(C.subs)){const [d,sb2]=k.split("|"); if(d!==last){side+=`<h3>${esc(d)}</h3>`;last=d;}
   const n=pl?C.subs[k].filter(a=>pl.acts.includes(a.id)).length:0;
-  side+=`<button data-psub="${esc(k)}" aria-pressed="${k===ui.psub}"><b style="font-weight:inherit">${esc(sb2)}</b><span>${countAcq(p,C.subs[k])}/${C.subs[k].length}${n?" · "+n+" au plan":""}</span></button>`;}
+  side+=`<button data-psub="${esc(k)}" aria-pressed="${k===ui.psub}"><b style="font-weight:inherit">${esc(sb2)}</b><span class="cpt"><span>${countAcq(p,C.subs[k])}/${C.subs[k].length}</span>${(e=>e||n?`<small>${e?e+" en cours":""}${e&&n?" · ":""}${n?n+" au plan":""}</small>`:"")(countEnc(p,C.subs[k]))}</span></button>`;}
  const all=C.subs[ui.psub], shown=all.filter(a=>!ui.phide||status(p,a)!==2||(pl&&pl.acts.includes(a.id)));
  const cards=shown.map(a=>{const st=status(p,a), inp=!!pl&&pl.acts.includes(a.id);
   return `<div class="card act ${a.t}${inp?" inplan":""}">${ph(B_ACTS,a.photo,"thumb","")}<div class="n">${a.t==="P"?"★ ":""}${esc(a.n)}</div>
   <div class="seg" role="group" aria-label="Niveau">${STAT.map((l,i)=>`<button data-act="${a.id}" data-s="${i}" aria-pressed="${st===i}">${l}</button>`).join("")}</div>
   <button class="btn sm ${inp?"":"pri"} pltog" data-pltog="${a.id}" aria-pressed="${inp}">${inp?"✓ Au plan · retirer":"Ajouter au plan"}</button></div>`;}).join("");
  h+=`<div class="split noprint"><aside class="card side" aria-label="Rubriques">${side}</aside><section class="list"><div class="row between"><h2>${esc(ui.psub.split("|")[1])}</h2>
- <span class="row"><span class="mute small">${countAcq(p,all)} acquises sur ${all.length} · ★ palier · <i>italique</i> : entraînement</span><label class="small"><input type="checkbox" data-phide="1" ${ui.phide?"checked":""}> Masquer les acquises</label></span></div>${cards||`<p class="mute">Toutes les activités de cette rubrique sont acquises.</p>`}</section></div>`;
+ <span class="row"><span class="mute small">${plur(countAcq(p,all),"acquise")} · ${countEnc(p,all)} en cours · ${pl?all.filter(a=>pl.acts.includes(a.id)).length:0} au plan · sur ${all.length} · ★ palier · <i>italique</i> : entraînement</span><label class="small"><input type="checkbox" data-phide="1" ${ui.phide?"checked":""}> Masquer les acquises</label></span></div>${cards||`<p class="mute">Toutes les activités de cette rubrique sont acquises.</p>`}</section></div>`;
  const hors=pl?pl.acts.map(actById).filter(x=>x&&x.cy!==CYCLE[p.lv]):[];
  if(hors.length) h+=`<section class="list noprint"><div><h2>Activités d’un autre cycle dans ce plan</h2><p class="mute small" style="margin:2px 0 0">Elles figurent sur la feuille imprimée, mais ne comptent pas dans le suivi ni dans le bulletin du cycle de l’élève.</p></div>${hors.map(x=>{const st=status(p,x);
   return `<div class="card act ${x.t} inplan">${ph(B_ACTS,x.photo,"thumb","")}<div class="n">${esc(x.n)} <span class="mute small">${CYNAME[x.cy]} · ${esc(x.sub)}</span></div>
