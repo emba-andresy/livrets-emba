@@ -266,19 +266,19 @@ function vLogin(){
 }
 function head(p,title,right){
  return `<div class="row between end noprint"><div><p class="mute" style="margin:0"><a href="#" data-nav="eleves">Élèves</a> › ${esc(p.n)} · ${p.lv}</p><h1>${title}</h1></div>${ph(B_ELEVES,p.photo,"avatar lg","Photo de "+p.n)}<div class="row">${right}</div></div>
- <div class="tabs"><button data-view="activites" aria-pressed="${ui.view==="activites"}">Activités</button><button data-view="bulletin" aria-pressed="${ui.view==="bulletin"}">Bulletin</button><button data-view="apercu" aria-pressed="${ui.view==="apercu"}">Aperçu du livret</button><button data-view="plan" aria-pressed="${ui.view==="plan"}">Plan de travail</button></div>`;
+ <div class="tabs"><button data-view="plan" aria-pressed="${ui.view==="plan"}">Plan de travail</button><button data-view="activites" aria-pressed="${ui.view==="activites"}">Suivi des activités</button><button data-view="bulletin" aria-pressed="${ui.view==="bulletin"}">Bulletin</button><button data-view="apercu" aria-pressed="${ui.view==="apercu"}">Aperçu du livret</button></div>`;
 }
 function chipState(pid){const s=STATE[bull(pid).state];return `<span class="chip ${s[1]}">${s[0]}</span>`;}
 
 function vEleves(){
  const tbl=list=>`<div class="card wrap"><table style="min-width:700px"><thead><tr><th scope="col">Élève</th><th scope="col">Niveau</th><th scope="col">Activités acquises cette année</th><th scope="col">Bulletin du semestre</th><th scope="col"><span class="small">Ouvrir</span></th></tr></thead><tbody>${list.map(p=>{const all=byCycle[CYCLE[p.lv]].all,a=countAcq(p,all);
   return `<tr><th scope="row"><span class="who">${ph(B_ELEVES,p.photo,"avatar","")||`<span class="avatar vide" aria-hidden="true"></span>`}${esc(p.n)}</span></th><td>${p.lv}</td><td><div class="bar"><div><i style="width:${all.length?Math.round(100*a/all.length):0}%"></i></div><span>${a} / ${all.length}</span></div></td><td>${chipState(p.id)}</td>
-  <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm" data-open="${p.id}" data-view="activites">Activités</button><button class="btn sm" data-open="${p.id}" data-view="bulletin">Bulletin</button>${isDir()?`<button class="btn sm" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button>`:""}</span></td></tr>`;}).join("")}</tbody></table></div>`;
+  <td style="text-align:right"><span class="row" style="justify-content:flex-end"><button class="btn sm pri" data-open="${p.id}" data-view="plan">Plan de travail</button><button class="btn sm pri" data-open="${p.id}" data-view="activites">Suivi des activités</button><button class="btn sm bul" data-open="${p.id}" data-view="bulletin">Bulletin</button>${isDir()?`<button class="lien" data-edit="${p.id}" aria-label="Modifier la fiche de ${esc(p.n)}">Modifier</button>`:""}</span></td></tr>`;}).join("")}</tbody></table></div>`;
  const ambs=isDir()?["6-12","3-6"]:[me.ambiance];
  const lvls=ambs.flatMap(a=>AMB_LEVELS[a]);
  let h=`<div><h1>Élèves</h1><p class="mute" style="margin:4px 0 0">${PUPILS.length} élève${PUPILS.length>1?"s":""} · année ${esc(YEAR.libelle)}</p></div>`;
  if(ui.note) h+=`<p class="msg" role="status">${esc(ui.note)}</p>`;
- for(const a of ambs){const L=PUPILS.filter(p=>p.amb===a); h+=`<div class="row between"><h2>Ambiance ${a}${a==="3-6"?" · maternelle":" · cycles 2 et 3"}</h2>${L.length?`<button class="btn sm" data-gplans="${a}">Plans de travail de l’ambiance</button>`:""}</div>`+(L.length?tbl(L):`<p class="mute">Aucun élève pour l’instant.</p>`);}
+ for(const a of ambs){const L=PUPILS.filter(p=>p.amb===a); h+=`<div class="row between"><h2>Ambiance ${a}${a==="3-6"?" · maternelle":" · cycles 2 et 3"}</h2>${L.length?`<button class="lien" data-gplans="${a}">Imprimer d’un coup les plans de tous les élèves</button>`:""}</div>`+(L.length?tbl(L):`<p class="mute">Aucun élève pour l’instant.</p>`);}
  if(!isDir()) return h+`<p class="mute small" style="margin:0">L’ajout d’un élève, la modification de sa fiche et son retrait sont faits par la direction.</p>`;
  const ed=ui.edit&&pupil(ui.edit);
  if(ed){
@@ -313,7 +313,7 @@ function vActivites(){
  const list=C.subs[ui.sub], lock=locked(p.id);
  const cards=list.map(a=>{const st=status(p,a);
   return `<div class="card act ${a.t}">${ph(B_ACTS,a.photo,"thumb","")}<div class="n">${a.t==="P"?"★ ":""}${esc(a.n)}</div><div class="seg" role="group" aria-label="Niveau">${STAT.map((l,i)=>`<button data-act="${a.id}" data-s="${i}" aria-pressed="${st===i}">${l}</button>`).join("")}</div></div>`;}).join("");
- return head(p,"Activités Montessori",chipState(p.id))+
+ return head(p,"Suivi des activités",chipState(p.id))+
  (lock?`<p class="msg">Le bulletin de ce semestre est ${bull(p.id).state==="v"?"validé":"en relecture"} : la saisie reste possible, mais elle ne modifiera plus ce bulletin.</p>`:"")+
  `<div class="split"><aside class="card side" aria-label="Rubriques">${side}</aside><section class="list"><div class="row between"><h2>${esc(ui.sub.split("|")[1])}</h2><span class="mute small">${countAcq(p,list)} acquises sur ${list.length} · ★ palier · <i>italique</i> : entraînement</span></div>${cards}</section></div>`;
 }
@@ -444,9 +444,9 @@ function vPlan(){
 function vPlansGroupe(){
  const amb=ui.gamb, date=ui.gdate||workDay(), L=PUPILS.filter(p=>p.amb===amb), avec=[], sans=[];
  for(const p of L){const pl=plansOf(p.id).find(x=>x.debut<=date&&date<=x.fin&&x.acts.length); if(pl) avec.push([p,pl]); else sans.push(p);}
- return `<div class="row between end noprint"><div><p class="mute" style="margin:0"><a href="#" data-nav="eleves">Élèves</a> › Ambiance ${esc(amb)}</p><h1>Plans de travail de l’ambiance</h1></div>
+ return `<div class="row between end noprint"><div><p class="mute" style="margin:0"><a href="#" data-nav="eleves">Élèves</a> › Ambiance ${esc(amb)}</p><h1>Impression groupée des plans de travail</h1></div>
  <div class="row"><div class="field" style="margin:0"><label for="gd">Plans couvrant le</label><input type="date" id="gd" data-gdate="1" value="${date}"></div>${avec.length?`<button class="btn pri" data-print="1">Imprimer les ${avec.length} plan${avec.length>1?"s":""}</button>`:""}</div></div>
- <p class="msg noprint">${avec.length} plan${avec.length>1?"s":""} à imprimer, une page par élève.${sans.length?` Sans plan à cette date : ${sans.map(p=>esc(p.n)).join(", ")}.`:""}</p>
+ <p class="msg noprint">Chaque élève a son propre plan, préparé depuis sa ligne dans la liste des élèves. Cet écran ne fait que les imprimer ensemble : ${avec.length} plan${avec.length>1?"s":""} à imprimer, une page par élève.${sans.length?` Sans plan à cette date : ${sans.map(p=>esc(p.n)).join(", ")}.`:""}</p>
  ${avec.map(([p,pl])=>planSheet(p,pl)).join("")}`;
 }
 

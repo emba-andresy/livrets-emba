@@ -172,7 +172,7 @@ async def main():
         await pg.click('[data-pldel=ask]'); await pg.click('[data-pldel=yes]'); await pg.wait_for_timeout(400)
         check('plan supprimé, l’autre conservé', await pg.evaluate("__T.plans.length")==1)
         await pg.click('[data-nav=eleves]'); await pg.click('[data-gplans="6-12"]'); await pg.fill('#gd',pl['debut']); await pg.dispatch_event('#gd','change'); await pg.wait_for_timeout(300)
-        t3=await txt(); check('impression groupée : 1 plan, les élèves sans plan sont nommés', '1 plan à imprimer' in t3 and 'Sans plan à cette date' in t3 and len(await pg.query_selector_all('.plansheet'))==1, t3[:260])
+        t3=await txt(); check('impression groupée : 1 plan, les élèves sans plan sont nommés', '1 plan à imprimer' in t3 and 'Chaque élève a son propre plan' in t3 and 'Sans plan à cette date' in t3 and len(await pg.query_selector_all('.plansheet'))==1, t3[:260])
         await pg.click('[data-nav=eleves]'); check('activité archivée : plus comptée pour les élèves', '/ 622' in await txt(), (await txt())[:200])
         await pg.click('[data-nav=param]')
         # rechargement : tout revient de la base
@@ -180,7 +180,7 @@ async def main():
         await pg.click('#sortir'); await pg.wait_for_selector('#flogin'); await login('edu@e.fr','x2')
         t=await txt(); check('éduc 3-6 : rubrique de son ambiance seulement', 'Ambiance 3-6' in t and 'Ambiance 6-12' not in t, t[:200])
         check('éduc : pas de menu direction', 'Paramétrage' not in await pg.inner_text('#nav'))
-        n=await pg.evaluate("[document.querySelectorAll('#feleve').length,document.querySelectorAll('[data-edit]').length,document.querySelectorAll('[data-open]').length]"); check('éduc : ni ajout ni modification d’élève, mais accès aux activités et bulletins', n[0]==0 and n[1]==0 and n[2]==2, n)
+        n=await pg.evaluate("[document.querySelectorAll('#feleve').length,document.querySelectorAll('[data-edit]').length,document.querySelectorAll('[data-open]').length]"); check('éduc : ni ajout ni modification d’élève, mais accès au plan, au suivi et au bulletin', n[0]==0 and n[1]==0 and n[2]==3, n)
         await pg.click('#sortir'); await pg.wait_for_selector('#flogin'); await login('dir@e.fr','x1')
         await pg.click(f'[data-open="{cam}"][data-view=bulletin]')
         check('après reconnexion : bulletin validé relu depuis la base', 'validé et verrouillé' in await txt())
